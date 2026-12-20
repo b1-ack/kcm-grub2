@@ -171,6 +171,7 @@ GrubSettings GrubSettings::load(const QString &path, const QString &source)
             result.errorPath = file.fileName();
         }
         result.files << name;
+        result.fragments.insert(name, QString::fromUtf8(bytes));
         applyAssignments(result.values, result.origins, file.fileName(), QString::fromUtf8(bytes));
     }
     if (result.overrideData.isEmpty()) {
@@ -178,6 +179,41 @@ GrubSettings GrubSettings::load(const QString &path, const QString &source)
     }
     result.revision = hash.result();
     return result;
+}
+
+bool GrubSettings::editableFragment(const QString &name)
+{
+    static const QRegularExpression pattern(QStringLiteral(R"(^[A-Za-z0-9_+-][A-Za-z0-9_.+-]*\.cfg\z)"));
+    return name.size() <= 255 && pattern.match(name).hasMatch()
+        && name < QLatin1String("zzzz-kcm-grub2.cfg") && name != QLatin1String("09_kcm_grub2_menu.cfg");
+}
+
+// grub-mkconfig sources these files as root. Accept data assignments only.
+int GrubSettings::invalidFragmentLine(const QString &text)
+{
+    static const QRegularExpression line(QStringLiteral(
+        R"re(^[ \t]*(?:(?:export[ \t]+)?(?:GRUB_[A-Z0-9_]+|LANGUAGE)=(?:'[^']*'|"(?:[^"$`\\]|\\["\\$`]|\$(?:GRUB_[A-Z0-9_]+|\{GRUB_[A-Z0-9_]+\}))*"|[A-Za-z0-9_.,:/=@%+~-]*)(?:[ \t]+|$))?(?:#.*)?\z)re"));
+    int number = 0;
+    for (const auto &part : text.split(QLatin1Char('\n'))) {
+        ++number;
+        if (part.contains(QChar::Null) || !line.match(part).hasMatch()) return number;
+    }
+    return 0;
+}
+
+bool GrubSettings::validFragments(const QJsonObject &edits, const QJsonObject &changes) const
+{
+    for (auto it = edits.begin(); it != edits.end(); ++it) {
+        const auto name = it.key();
+        if (!editableFragment(name) || (it.value().isNull() ? !fragments.contains(name)
+            : !it.value().isString() || invalidFragmentLine(it.value().toString()))) return false;
+        const auto before = readSettings(fragments.value(name).toString());
+        const auto after = readSettings(it.value().toString());
+        for (const auto &key : changes.keys()) {
+            if (before.contains(key) || after.contains(key)) return false;
+        }
+    }
+    return true;
 }
 
 QJsonObject GrubSettings::changes(const Settings &edited) const

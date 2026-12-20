@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Run from the project root. The test builds an isolated copy with dummy paths.
 set -eu
+umask 022
 d=$(mktemp -d /tmp/ksmoke.XXXXXX)
 echo "Fixture: $d"
 export HOME="$d" XDG_RUNTIME_DIR="$d"

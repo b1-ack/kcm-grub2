@@ -1812,3 +1812,46 @@ msgstr "Авторизация отменена."
 
 msgid "The bootloader helper failed (error %1)."
 msgstr "Ошибка вспомогательной программы загрузчика (код %1)."
+
+#, kde-format
+msgid "Edit GRUB_* and LANGUAGE assignments and comments in %1. Changes take effect on Apply. Package updates may replace these files."
+msgstr "Здесь можно менять значения GRUB_* и LANGUAGE и редактировать комментарии в %1. Для записи изменений нажмите «Применить». При обновлении пакетов эти файлы могут быть заменены."
+
+msgid "Configuration file"
+msgstr "Файл конфигурации"
+
+msgid "New file…"
+msgstr "Создать файл…"
+
+msgid "Delete file"
+msgstr "Удалить файл"
+
+msgid "No configuration files."
+msgstr "Нет файлов конфигурации."
+
+msgid "This file is read-only."
+msgstr "Файл доступен только для чтения."
+
+msgid "File name (e.g. 90-local.cfg)"
+msgstr "Имя файла (например, 90-local.cfg)"
+
+msgid "Invalid, reserved or duplicate file name."
+msgstr "Недопустимое, зарезервированное или уже занятое имя файла."
+
+#, kde-format
+msgid "Invalid assignment in %1 on line %2."
+msgstr "Недопустимое присваивание в файле %1, строка %2."
+
+#, kde-format
+msgid "Edit %1"
+msgstr "Изменить %1"
+
+#, kde-format
+msgid "Create %1"
+msgstr "Создать %1"
+
+msgid "The same variable is being edited in a file and in the form. Apply these changes separately."
+msgstr "Одна и та же переменная редактируется в файле и в форме. Примените эти изменения по отдельности."
+
+msgid "Apply or discard pending grub.d changes before regenerating the menu."
+msgstr "Перед пересозданием меню примените или отклоните изменения на вкладке grub.d."

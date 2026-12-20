@@ -65,7 +65,7 @@ K_PLUGIN_CLASS_WITH_JSON(KCMGRUB2, "kcm_grub2.json")
 KCMGRUB2::KCMGRUB2(QObject *parent, const KPluginMetaData &data)
     : KCModule(parent, data)
 {
-    setAuthActionName(QStringLiteral("org.kde.kcontrol.kcmgrub2.save"));
+    // Request authorization in save() only after the user confirms the review.
 
     ui = new Ui::KCMGRUB2;
     ui->setupUi(widget());
@@ -93,7 +93,7 @@ void KCMGRUB2::defaults()
 
     KAuth::ExecuteJob *defaultsJob = defaultsAction.execute();
     if (defaultsJob->exec()) {
-        load();
+        reloadFromDisk();
         KMessageBox::information(widget(), i18nc("@info", "Successfully restored the default values."));
     } else {
         KMessageBox::detailedError(widget(), i18nc("@info", "Failed to restore the default values."), authErrorText(defaultsJob));
@@ -101,12 +101,20 @@ void KCMGRUB2::defaults()
 }
 void KCMGRUB2::load()
 {
+    // System Settings also calls load() to discard pending edits.
+    if (needsSave() && m_hasSnapshot) {
+        readEntryTree(m_menuText);
+        restoreForm();
+        return;
+    }
+    reloadFromDisk();
+}
+
+void KCMGRUB2::reloadFromDisk()
+{
     m_source = QString();
     m_menuTheme.clear();
-    m_missingDefault.clear();
-    m_missingNext.clear();
     m_menuText.clear();
-    m_regenerate = false;
     m_layout.clear();
     m_rawMenu.clear();
     m_settings.clear();
@@ -114,9 +122,19 @@ void KCMGRUB2::load()
     m_env.clear();
     m_memtest = m_memtestOn = false;
     readAll();
+    m_config = GrubSettings::load(grubConfigPath(), m_source);
+    m_hasSnapshot = true;
+    restoreForm();
+}
+
+void KCMGRUB2::restoreForm()
+{
+    m_resetFragments();
+    m_missingDefault.clear();
+    m_missingNext.clear();
+    m_regenerate = false;
     m_menuEditor->load(m_layout.isEmpty() ? m_menuText : QString::fromUtf8(m_rawMenu),
                        m_layout, QFileInfo(grubMemtestPath()).absolutePath());
-    m_config = GrubSettings::load(grubConfigPath(), m_source);
     m_settings = m_config.values;
     ui->overrides->setVisible(!m_config.errorPath.isEmpty() || !m_config.files.isEmpty());
     ui->overrides->setText(!m_config.errorPath.isEmpty()
@@ -526,6 +544,20 @@ void KCMGRUB2::save()
         }
     }
     const auto changes = m_config.changes(m_settings);
+    QStringList details;
+    for (auto it = m_fragmentEdits.constBegin(); it != m_fragmentEdits.constEnd(); ++it) {
+        const int line = GrubSettings::invalidFragmentLine(it.value().toString());
+        if (line) {
+            KMessageBox::error(widget(), i18n("Invalid assignment in %1 on line %2.", it.key(), line));
+            return;
+        }
+        details << (it.value().isNull() ? i18n("Remove %1", it.key())
+            : m_config.fragments.contains(it.key()) ? i18n("Edit %1", it.key()) : i18n("Create %1", it.key()));
+    }
+    if (!m_config.validFragments(m_fragmentEdits, changes)) {
+        KMessageBox::error(widget(), i18n("The same variable is being edited in a file and in the form. Apply these changes separately."));
+        return;
+    }
     QByteArray plannedMain, plannedOverride;
     if (!m_config.render(changes, plannedMain, plannedOverride)) {
         KMessageBox::error(widget(), i18n("Invalid GRUB settings."));
@@ -544,11 +576,10 @@ void KCMGRUB2::save()
             return;
         }
     }
-    if (!m_regenerate && changes.isEmpty() && m_assets.isEmpty() && !menuChanged && !changeNext && grubDefault.isEmpty() && !m_dirtyBits.testBit(memtestDirty)) {
+    if (!m_regenerate && m_fragmentEdits.isEmpty() && changes.isEmpty() && m_assets.isEmpty() && !menuChanged && !changeNext && grubDefault.isEmpty() && !m_dirtyBits.testBit(memtestDirty)) {
         setNeedsSave(false);
         return;
     }
-    QStringList details;
     if (m_regenerate) details << i18n("Regenerate menu…");
     for (const auto &key : m_assets.keys()) details << (m_assets.value(key).toObject().value(QStringLiteral("remove")).toBool() ? i18n("Remove %1", key) : i18n("Install %1", key));
     if (menuChanged) {
@@ -571,7 +602,7 @@ void KCMGRUB2::save()
                        QMessageBox::Apply | QMessageBox::Cancel, widget());
     review.setTextFormat(Qt::PlainText);
     review.setDefaultButton(QMessageBox::Cancel);
-    if (plannedOverride != m_config.overrideData) {
+    if (m_fragmentEdits.isEmpty() && plannedOverride != m_config.overrideData) {
         details.prepend(i18n("Package files stay unchanged. Local overrides: %1", m_config.overridePath));
     }
     review.setDetailedText(details.join(QLatin1Char('\n')));
@@ -587,6 +618,8 @@ void KCMGRUB2::save()
     }
     if (!m_assets.isEmpty()) saveAction.addArgument(QStringLiteral("assets"), QJsonDocument(m_assets).toJson(QJsonDocument::Compact));
     saveAction.setHelperId(QStringLiteral("org.kde.kcontrol.kcmgrub2"));
+    if (!m_fragmentEdits.isEmpty())
+        saveAction.addArgument(QStringLiteral("fragments"), QJsonDocument(m_fragmentEdits).toJson(QJsonDocument::Compact));
     saveAction.addArgument(QStringLiteral("changes"), QJsonDocument(changes).toJson(QJsonDocument::Compact));
     saveAction.addArgument(QStringLiteral("revision"), m_config.revision);
     saveAction.addArgument(QStringLiteral("rawDefaultEntry"), grubDefault.toUtf8());
@@ -645,7 +678,7 @@ void KCMGRUB2::save()
                                        nullptr,
                                        KMessageBox::Notify,
                                        QString::fromUtf8(saveJob->data().value(QStringLiteral("output")).toByteArray().constData())); // krazy:exclude=qclasses
-        load();
+        reloadFromDisk();
     } else {
         KMessageBox::detailedError(widget(), i18nc("@info", "Failed to save GRUB settings."), authErrorText(saveJob));
     }
@@ -660,7 +693,7 @@ void KCMGRUB2::slotRemoveOldEntries()
     }
     QPointer<RemoveDialog> removeDlg = new RemoveDialog(m_entries, widget());
     if (removeDlg->exec()) {
-        load();
+        reloadFromDisk();
     }
     delete removeDlg;
 #endif
@@ -940,6 +973,7 @@ void KCMGRUB2::setupObjects()
     ui->timeoutStyle->addItem(i18n("Hidden") + QStringLiteral(" (hidden)"), QStringLiteral("hidden"));
     ui->timeoutStyle->addItem(i18n("Countdown") + QStringLiteral(" (countdown)"), QStringLiteral("countdown"));
     setupAdvanced();
+    setupFragments();
     setupThemeTools();
     setupDiagnostics();
     // Keep every control reachable in compact System Settings windows.
@@ -1057,6 +1091,10 @@ void KCMGRUB2::setupObjects()
 void KCMGRUB2::setupConnections()
 {
     connect(m_menuEditor, &MenuEditor::regenerateRequested, this, [this] {
+        if (!m_fragmentEdits.isEmpty()) {
+            KMessageBox::information(widget(), i18n("Apply or discard pending grub.d changes before regenerating the menu."));
+            return;
+        }
         m_regenerate = true;
         markAsChanged();
         save();

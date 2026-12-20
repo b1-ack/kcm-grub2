@@ -6,6 +6,7 @@
 #include <QComboBox>
 #include <QDir>
 #include <QDialog>
+#include <QInputDialog>
 #include <QPlainTextEdit>
 #include <QTimer>
 #include <QJsonDocument>
@@ -45,6 +46,25 @@ int main(int argc, char **argv)
     CHECK(module);
     auto *kcm = module.plugin;
     auto *w = kcm->widget();
+    kcm->load();
+    auto *fragment = w->findChild<QPlainTextEdit *>(u"fragmentEditor"_s);
+    const auto themeFile = read(u"grub.d/67theme.cfg"_s);
+    CHECK(fragment && fragment->toPlainText().toUtf8() == themeFile);
+    fragment->setPlainText(u"GRUB_THEME=other"_s);
+    CHECK(kcm->needsSave() && read(u"grub.d/67theme.cfg"_s) == themeFile);
+    w->findChild<QPushButton *>(u"removeFragment"_s)->click();
+    QTimer::singleShot(0, [] {
+        auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+        CHECK(dialog);
+        dialog->setTextValue(u"90-local"_s);
+        dialog->accept();
+    });
+    w->findChild<QPushButton *>(u"createFragment"_s)->click();
+    CHECK(fragment->toPlainText().isEmpty() && !fragment->isReadOnly());
+    fragment->setPlainText(u"GRUB_TIMEOUT=9"_s);
+    CHECK(!QFile::exists(u"grub.d/90-local.cfg"_s) && read(u"grub.d/67theme.cfg"_s) == themeFile);
+    kcm->load();
+    CHECK(!kcm->needsSave() && fragment->toPlainText().toUtf8() == themeFile);
     for (int i = 0; i < 2; ++i) {
         kcm->load();
         CHECK(w->findChild<QComboBox *>(QStringLiteral("combobox_default"))->currentData(Qt::UserRole+1).toString() == QLatin1String("Advanced options>entry"));
@@ -225,6 +245,11 @@ int main(int argc, char **argv)
     QVariantMap args{{QStringLiteral("revision"), settings.revision},
                      {QStringLiteral("changes"), QJsonDocument(changes).toJson()}};
     const auto permissions = QFile::permissions(grubMemtestPath());
+    const auto plymouth = read(u"grub.d/77plymouth.cfg"_s);
+    const auto eac = read(u"grub.d/eac.cfg"_s);
+    args[u"fragments"_s] = QJsonDocument(QJsonObject{
+        {u"90-local.cfg"_s, u"GRUB_RECORDFAIL_TIMEOUT=7\n"_s},
+        {u"77plymouth.cfg"_s, u"# disabled\n"_s}, {u"eac.cfg"_s, QJsonValue::Null}}).toJson();
     args[u"memtest"_s] = true;
     for (const auto *mode : {"fail", "crash", "broken", "empty", "lost", "env", "ok"}) {
         QFile file(QStringLiteral("mode"));
@@ -234,6 +259,8 @@ int main(int argc, char **argv)
         if (QByteArray(mode) == "ok") break;
         args[QStringLiteral("rawDefaultEntry")] = QByteArray(mode) == "env" ? QByteArray("Advanced options>entry") : QByteArray();
         CHECK(helper.save(args).failed());
+        CHECK(!QFile::exists(u"grub.d/90-local.cfg"_s) && read(u"grub.d/77plymouth.cfg"_s) == plymouth
+              && read(u"grub.d/eac.cfg"_s) == eac);
         CHECK(original == read(grubConfigPath()) && menu == read(grubMenuPath()));
         CHECK(!QFile::exists(settings.overridePath));
         CHECK(QFile::permissions(grubMemtestPath()) == permissions);
@@ -241,6 +268,16 @@ int main(int argc, char **argv)
     args.remove(u"memtest"_s);
     args.remove(QStringLiteral("rawDefaultEntry"));
     CHECK(!helper.save(args).failed());
+    CHECK(read(u"grub.d/90-local.cfg"_s) == "GRUB_RECORDFAIL_TIMEOUT=7\n"
+          && read(u"grub.d/77plymouth.cfg"_s) == "# disabled\n" && !QFile::exists(u"grub.d/eac.cfg"_s));
+    args.remove(u"fragments"_s);
+    CHECK(QFile::remove(u"grub.d/90-local.cfg"_s));
+    for (const auto &name : {u"77plymouth.cfg"_s, u"eac.cfg"_s}) {
+        QFile file(u"grub.d/"_s + name);
+        CHECK(file.open(QIODevice::WriteOnly));
+        const auto bytes = settings.fragments.value(name).toString().toUtf8();
+        CHECK(file.write(bytes) == bytes.size());
+    }
     CHECK(read(grubConfigPath()).contains("GRUB_TIMEOUT=5") && read(grubMenuPath()) != menu);
     CHECK(read(settings.overridePath).contains("GRUB_THEME=") && read(QStringLiteral("grub.d/67theme.cfg")) == vendor);
     CHECK(helper.save(args).failed());

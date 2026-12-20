@@ -39,6 +39,10 @@ struct GrubSettings {
     Settings inherited;
     Settings overrides;
     QStringList files;
+    QJsonObject fragments;
+    static bool editableFragment(const QString &name);
+    static int invalidFragmentLine(const QString &text);
+    bool validFragments(const QJsonObject &edits, const QJsonObject &changes) const;
     QString errorPath;
 
     static GrubSettings load(const QString &path, const QString &source);

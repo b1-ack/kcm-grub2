@@ -29,6 +29,7 @@
 #include <QTemporaryDir>
 #include <QDebug>
 #include <QDir>
+#include <unistd.h>
 #include <QRegularExpression>
 
 //KDE
@@ -278,6 +279,13 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
     QByteArray contents, dropIn;
     const auto document = QJsonDocument::fromJson(args.value(QStringLiteral("changes")).toByteArray());
     const auto changes = document.object();
+    QJsonObject fragments;
+    if (args.contains(QStringLiteral("fragments"))) {
+        const auto edits = QJsonDocument::fromJson(args.value(QStringLiteral("fragments")).toByteArray());
+        if (restore || !edits.isObject() || !settings.validFragments(edits.object(), changes))
+            return failure(i18n("Invalid GRUB settings."));
+        fragments = edits.object();
+    }
     if (restore) {
         if (!backup.open(QIODevice::ReadOnly)) {
             return failure(i18n("Cannot read the original GRUB configuration."));
@@ -341,6 +349,10 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
     if (changeMain && !replaceFile(grubConfigPath(), contents)) {
         return failure(i18n("Cannot write the GRUB configuration."));
     }
+    const QDir directory = QFileInfo(settings.overridePath).dir();
+    QStringList written;
+    QHash<QString, QFile::Permissions> permissionsBefore;
+    bool createdDirectory = false;
     bool policyWritten = false;
     bool overrideWritten = false;
     bool envWritten = false;
@@ -359,6 +371,16 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
         if (overrideWritten) {
             restored &= writeOverride(settings.overridePath, settings.overrideData);
         }
+        for (const auto &name : written) {
+            const auto path = directory.filePath(name);
+            if (settings.fragments.contains(name)) {
+                restored &= replaceFile(path, settings.fragments.value(name).toString().toUtf8())
+                    && QFile::setPermissions(path, permissionsBefore.value(name));
+            } else {
+                restored &= QFile::remove(path);
+            }
+        }
+        if (createdDirectory) restored &= QDir().rmdir(directory.path());
         if (envWritten) {
             restored &= replaceFile(grubEnvPath(), oldEnv);
         }
@@ -370,6 +392,30 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
         }
         return error;
     };
+    if (!fragments.isEmpty()) {
+        const auto failed = [&] { return rollback(failure(i18n("Cannot write the GRUB configuration."))); };
+        if (QFileInfo(directory.path()).isSymLink()) return failed();
+        if (!directory.exists()) {
+            if (!QDir().mkdir(directory.path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ReadGroup | QFile::ExeGroup | QFile::ReadOther | QFile::ExeOther)) return failed();
+            createdDirectory = true;
+        }
+        const QFileInfo parent(directory.path());
+        if (!parent.isDir() || parent.ownerId() != geteuid() || (parent.permissions() & (QFile::WriteGroup | QFile::WriteOther)))
+            return failed();
+        for (auto it = fragments.begin(); it != fragments.end(); ++it) {
+            const auto name = it.key();
+            const auto path = directory.filePath(name);
+            const QFileInfo info(path);
+            if (info.isSymLink() || info.exists() != settings.fragments.contains(name)) return failed();
+            if (info.exists()) {
+                if (!info.isFile() || info.ownerId() != geteuid() || (info.permissions() & (QFile::WriteGroup | QFile::WriteOther))) return failed();
+                permissionsBefore.insert(name, info.permissions());
+            }
+            if (it.value().isNull() ? !QFile::remove(path) : !replaceFile(path, it.value().toString().toUtf8()))
+                return failed();
+            written.append(name);
+        }
+    }
     if (changeMenu) {
         if (!writeOverride(policyPath, policy)) return rollback(failure(i18n("Cannot write the menu layout.")));
         policyWritten = true;

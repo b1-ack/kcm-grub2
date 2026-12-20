@@ -67,6 +67,21 @@ int main()
     const auto cmdline = QStringLiteral("GRUB_CMDLINE_LINUX_DEFAULT");
     if (unquoteWord(config.values.value(cmdline)) != QLatin1String("quiet splash a=b") || config.origins.value(theme) != pkg
         || !config.changes(config.values).isEmpty()) return 8;
+    const auto fragment = QStringLiteral("90-test.cfg");
+    if (!config.validFragments({{fragment, config.fragments.value(QStringLiteral("eac.cfg"))}}, {})
+        || !config.validFragments({{fragment, QStringLiteral("# local\nexport GRUB_TIMEOUT=5 # seconds\n")}}, {})
+        || !config.validFragments({{QStringLiteral("67theme.cfg"), QJsonValue::Null}}, {})
+        || config.validFragments({{fragment, QJsonValue::Null}}, {})
+        || config.validFragments({{fragment, QStringLiteral("GRUB_TIMEOUT=4")}}, {{QStringLiteral("GRUB_TIMEOUT"), QStringLiteral("3")}})
+        || config.validFragments({{QStringLiteral("67theme.cfg"), QJsonValue::Null}}, {{theme, QJsonValue::Null}})) return 20;
+    for (const auto &name : {QStringLiteral("../file.cfg"), QStringLiteral("x/y.cfg"), QStringLiteral("file"),
+                             QStringLiteral("09_kcm_grub2_menu.cfg"), QStringLiteral("zzzz-kcm-grub2.cfg")}) {
+        if (GrubSettings::editableFragment(name)) return 21;
+    }
+    for (const auto &line : {QStringLiteral("PATH=/tmp"), QStringLiteral("GRUB_THEME=\"$(command)\""),
+                             QStringLiteral("GRUB_TIMEOUT=5; command"), QStringLiteral("GRUB_DEFAULT=`command`")}) {
+        if (GrubSettings::invalidFragmentLine(QStringLiteral("# test\n") + line) != 2) return 22;
+    }
     QByteArray main, local;
     auto changed = config.values;
     changed[QStringLiteral("GRUB_TIMEOUT")] = QStringLiteral("0");

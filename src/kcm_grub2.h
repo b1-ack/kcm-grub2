@@ -85,6 +85,8 @@ private:
 
     bool readFile(const QString &fileName, QByteArray &fileContents);
     void readAll();
+    void reloadFromDisk();
+    void restoreForm();
 
     void showLocales();
     void sortResolutions();
@@ -130,6 +132,9 @@ private:
     QBitArray m_dirtyBits;
 
     void setupAdvanced();
+    void setupFragments();
+    QJsonObject m_fragmentEdits;
+    std::function<void()> m_resetFragments;
     void openEnvironment();
     void discoverSystems();
     void addVariable(const QString &key);
@@ -153,6 +158,7 @@ private:
     QString m_missingNext;
     GrubSettings m_config;
     QHash<QString, QWidget *> m_advanced;
+    bool m_hasSnapshot = false;
     QString m_source;
     QList<Entry> m_entries;
     QHash<QString, QString> m_settings;
