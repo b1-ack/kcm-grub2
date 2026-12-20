@@ -4,7 +4,7 @@ if(HAVE_HD)
 endif(HAVE_HD)
 
 # Set Sources
-set(kcmgrub2helper_SRCS helper.cpp)
+set(kcmgrub2helper_SRCS helper.cpp ../common.cpp)
 
 # Set Link Libraries
 if(HAVE_HD)

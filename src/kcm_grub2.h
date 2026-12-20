@@ -18,8 +18,10 @@
 #ifndef KCMGRUB2_H
 #define KCMGRUB2_H
 
+#include "common.h"
 #include <KCModule>
 #include <QBitArray>
+#include <functional>
 
 // Project
 class Entry;
@@ -43,7 +45,7 @@ public:
 private Q_SLOTS:
     void slotRemoveOldEntries();
     void slotGrubSavedefaultChanged();
-    void slotGrubTimeoutToggled(bool checked);
+
     void slotGrubTimeoutChanged();
     void slotGrubLanguageChanged();
     void slotGrubDisableRecoveryChanged();
@@ -124,6 +126,18 @@ private:
     QBitArray m_dirtyBits;
 
     void setupAdvanced();
+    void setupDiagnostics();
+    std::function<void()> m_refreshDiagnostics;
+    QString m_menuText;
+    void loadThemes();
+    void refreshTheme();
+    void showTimer(const QString &style, int seconds);
+    void updateTimerControls();
+    int timeout() const;
+    QString m_previousStyle;
+    int m_previousTimeout = 5;
+    QString m_menuTheme;
+    GrubSettings m_config;
     QHash<QString, QWidget *> m_advanced;
     QString m_source;
     QList<Entry> m_entries;

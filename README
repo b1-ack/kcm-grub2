@@ -1,32 +1,45 @@
-GRUB 2 settings for KDE Plasma 6 (Qt 6 and KDE Frameworks 6).
+GRUB 2 settings for KDE Plasma 6
+================================
 
-Smoothly integrated in KDE System Settings, it is the central place for managing your GRUB2 configuration. Supports many GRUB2 configuration options, most notably:
+General controls the default and next boot entries, timeout style, language,
+recovery, memtest and OS discovery. The immediate boot checkbox sets
+GRUB_TIMEOUT_STYLE=hidden and GRUB_TIMEOUT=0. Clearing it restores the
+previous selection, or a five-second menu when opening an already hidden
+configuration. Disabling automatic boot sets GRUB_TIMEOUT=-1.
 
-* Manage default boot entry
-* Manage boot timeout
-* Manage boot resolutions
-* Manage boot menu colors
-* Manage boot menu theme
-* Manage linux kernel arguments
-* Save and update the configuration files of GRUB2
+Appearance discovers theme.txt files in the GRUB theme directories. The
+thumbnail shows the theme's desktop image. The actual menu also depends on
+the GRUB video terminal, fonts and theme layout. The Debian package ships
+/etc/grub.d/06_kcm_grub2_colors for exported text menu colors. A graphical
+theme may define its own colors.
 
-Extra features include:
+Advanced includes Linux command lines, terminals and bootloader recovery.
+The searchable GRUB variables tab covers additional settings exported by
+Debian grub-mkconfig 2.14, including recovery, Xen, early initrd, device
+identifiers and hardware buttons. Enter literal values without shell quotes.
+Diagnostics shows settings with their sources, generator scripts, the
+loaded menu and the GRUB environment. It can check the loaded menu syntax.
 
-* Recover GRUB2
-* Remove old entries
-* Create and preview GRUB2 splash images
+Saving and recovery
+-------------------
 
-The GRUB variables tab covers additional settings exported by Debian
-grub-mkconfig 2.14, including recovery, Linux, Xen, OS discovery and
-early initrd options. Fields accept literal values without shell quoting.
-An empty field resets an edited option to its default. The module reads
-simple assignments in /etc/default/grub without evaluating shell code.
-Debian also sources /etc/default/grub.d/*.cfg afterwards. The module
-lists these files and leaves them unchanged.
+The module reads simple assignments from /etc/default/grub and then
+/etc/default/grub.d/*.cfg. It handles simple double-quoted GRUB variable
+references without executing shell code. Conditional shell logic, command
+substitutions and arbitrary distribution scripts cannot be evaluated in
+this preview. Check the generated menu if your system uses these.
 
-The first save creates /etc/default/grub.original. Restoring defaults
-uses that copy. UEFI recovery requires the EFI system partition mounted
-at /boot/efi. Bootloader installation is a separate operation from saving
-settings.
+Changes to package settings go to /etc/default/grub.d/zzzz-kcm-grub2.cfg.
+Returning to the inherited value clears that override. Other edits go into
+/etc/default/grub. The first save creates /etc/default/grub.original.
+Restoring defaults uses this copy and clears the module's local overrides.
 
-For installation instructions see INSTALL.
+Saving generates a temporary menu and checks its syntax and boot entries
+before committing grub.cfg. A syntax check cannot guarantee a successful
+boot on a specific machine. Keep recovery media available. UEFI recovery
+requires the EFI system partition at /boot/efi. Installing the bootloader
+is a separate action from saving settings.
+
+See INSTALL for build instructions. Run tests/integration.sh from the
+project root to exercise the plugin and helper using temporary paths,
+a simulated generator, grub-script-check and a temporary grubenv.

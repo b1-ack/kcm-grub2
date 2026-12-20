@@ -19,6 +19,9 @@
 #include "common.h"
 
 #include <utility>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
 #include <KShell>
 #include <QRegularExpression>
 
@@ -50,6 +53,11 @@ Settings readSettings(const QString &source)
     return values;
 }
 
+static bool isMenuColor(const QString &key)
+{
+    return key == QLatin1String("GRUB_COLOR_NORMAL") || key == QLatin1String("GRUB_COLOR_HIGHLIGHT");
+}
+
 QString updateSettings(const QString &source, const Settings &values)
 {
     const auto original = readSettings(source);
@@ -63,7 +71,11 @@ QString updateSettings(const QString &source, const Settings &values)
         if (!values.contains(key)) {
             line = QStringLiteral("# ") + line;
         } else if (original.value(key) != values.value(key)) {
-            line = match.captured(1) + values.value(key) + match.captured(4);
+            auto prefix = match.captured(1);
+            if (isMenuColor(key) && !prefix.trimmed().startsWith(QLatin1String("export"))) {
+                prefix.prepend(QStringLiteral("export "));
+            }
+            line = prefix + values.value(key) + match.captured(4);
         }
     }
     QString result = lines.join(QLatin1Char('\n'));
@@ -74,8 +86,165 @@ QString updateSettings(const QString &source, const Settings &values)
             if (!result.isEmpty() && !result.endsWith(QLatin1Char('\n'))) {
                 result += QLatin1Char('\n');
             }
+            if (isMenuColor(key)) {
+                result += QStringLiteral("export ");
+            }
             result += key + QLatin1Char('=') + values.value(key) + QLatin1Char('\n');
         }
     }
     return result;
+}
+
+// Debian sources grub.d/*.cfg in order. Interpret simple GRUB variable
+// references in double quotes without ever sourcing a file in the desktop.
+static void applyAssignments(Settings &values, Settings &origins, const QString &name, const QString &text)
+{
+    static const QRegularExpression reference(QStringLiteral(R"(\$(?:\{(GRUB_\w+)\}|(GRUB_\w+)))"));
+    for (const auto &line : text.split(QLatin1Char('\n'))) {
+        const auto match = assignment.match(line);
+        if (!match.hasMatch()) {
+            continue;
+        }
+        const auto key = match.captured(2);
+        auto raw = match.captured(3);
+        if (raw.startsWith(QLatin1Char('"')) && raw.endsWith(QLatin1Char('"'))
+            && raw.count(QLatin1Char('"')) == 2 && !raw.contains(QLatin1Char('\\'))) {
+            const auto inner = raw.mid(1, raw.size() - 2);
+            auto refs = reference.globalMatch(inner);
+            QString expanded;
+            qsizetype pos = 0;
+            while (refs.hasNext()) {
+                const auto ref = refs.next();
+                expanded += inner.mid(pos, ref.capturedStart() - pos);
+                const auto variable = ref.captured(1).isEmpty() ? ref.captured(2) : ref.captured(1);
+                expanded += unquoteWord(values.value(variable));
+                pos = ref.capturedEnd();
+            }
+            if (pos) {
+                raw = quoteWord(expanded + inner.mid(pos));
+            }
+        }
+        values.insert(key, raw);
+        origins.insert(key, name);
+    }
+}
+
+static const QByteArray marker("# Managed by kcm-grub2\n");
+
+GrubSettings GrubSettings::load(const QString &path, const QString &source)
+{
+    GrubSettings result;
+    result.source = source;
+    applyAssignments(result.values, result.origins, path, source);
+    const QDir directory(path + QStringLiteral(".d"));
+    const auto managed = QStringLiteral("zzzz-kcm-grub2.cfg");
+    result.overridePath = directory.filePath(managed);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(source.toUtf8());
+    if (directory.exists() && !directory.isReadable()) {
+        result.errorPath = directory.path();
+    }
+    const auto names = directory.entryList({QStringLiteral("*.cfg")}, QDir::Files, QDir::Name);
+    for (const auto &name : names) {
+        QFile file(directory.filePath(name));
+        if (!file.open(QIODevice::ReadOnly)) {
+            result.errorPath = file.fileName();
+            continue;
+        }
+        const auto bytes = file.readAll();
+        if (file.error() != QFile::NoError || !bytes.isValidUtf8() || bytes.contains('\0')) {
+            result.errorPath = file.fileName();
+            continue;
+        }
+        hash.addData(QByteArray(1, '\0'));
+        hash.addData(name.toUtf8());
+        hash.addData(QByteArray(1, '\0'));
+        hash.addData(bytes);
+        if (name == managed) {
+            if (!bytes.startsWith(marker) || QFileInfo(file).isSymLink()) {
+                result.errorPath = file.fileName();
+            }
+            result.overrideData = bytes;
+            result.overrides = readSettings(QString::fromUtf8(bytes));
+            result.inherited = result.values;
+        } else if (name > managed) {
+            result.errorPath = file.fileName();
+        }
+        result.files << name;
+        applyAssignments(result.values, result.origins, file.fileName(), QString::fromUtf8(bytes));
+    }
+    if (result.overrideData.isEmpty()) {
+        result.inherited = result.values;
+    }
+    result.revision = hash.result();
+    return result;
+}
+
+QJsonObject GrubSettings::changes(const Settings &edited) const
+{
+    QJsonObject delta;
+    for (auto it = edited.cbegin(); it != edited.cend(); ++it) {
+        if (!values.contains(it.key()) || unquoteWord(it.value()) != unquoteWord(values.value(it.key()))) {
+            delta.insert(it.key(), unquoteWord(it.value()));
+        }
+    }
+    for (auto it = values.cbegin(); it != values.cend(); ++it) {
+        if (!edited.contains(it.key())) {
+            delta.insert(it.key(), QJsonValue::Null);
+        }
+    }
+    return delta;
+}
+
+bool GrubSettings::render(const QJsonObject &delta, QByteArray &mainFile, QByteArray &dropIn) const
+{
+    if (!errorPath.isEmpty()) {
+        return false;
+    }
+    auto base = readSettings(source);
+    auto local = overrides;
+    static const QRegularExpression keyPattern(QStringLiteral("^(?:GRUB_[A-Z0-9_]+|LANGUAGE)\\z"));
+    for (auto it = delta.begin(); it != delta.end(); ++it) {
+        const auto key = it.key();
+        const QString value = it.value().toString();
+        if (!keyPattern.match(key).hasMatch() || (!it.value().isString() && !it.value().isNull())
+            || value.contains(QLatin1Char('\n')) || value.contains(QLatin1Char('\r')) || value.contains(QChar::Null)) {
+            return false;
+        }
+        if (!value.isEmpty() && (key == QLatin1String("GRUB_TIMEOUT") || key == QLatin1String("GRUB_RECORDFAIL_TIMEOUT")
+            || key == QLatin1String("GRUB_TIMEOUT_BUTTON") || key == QLatin1String("GRUB_HIDDEN_TIMEOUT_BUTTON"))) {
+            bool ok = false;
+            const auto seconds = value.toInt(&ok);
+            if (!ok || seconds < -1 || QString::number(seconds) != value) {
+                return false;
+            }
+        }
+        if (!value.isEmpty() && (key == QLatin1String("GRUB_TIMEOUT_STYLE") || key == QLatin1String("GRUB_TIMEOUT_STYLE_BUTTON"))
+            && value != QLatin1String("hidden") && value != QLatin1String("menu") && value != QLatin1String("countdown")) {
+            return false;
+        }
+        const auto encoded = quoteWord(value);
+        if (origins.value(key).endsWith(QLatin1String(".cfg"))) {
+            // Never rewrite vendor files. A literal empty assignment masks a
+            // package setting. Returning to the inherited value drops our copy.
+            if (value == unquoteWord(inherited.value(key))) {
+                local.remove(key);
+            } else {
+                local.insert(key, encoded);
+            }
+        } else if (it.value().isNull()) {
+            base.remove(key);
+        } else {
+            base.insert(key, encoded);
+        }
+    }
+    mainFile = updateSettings(source, base).toUtf8();
+    if (local == overrides) {
+        dropIn = overrideData;
+    } else if (local.isEmpty()) {
+        dropIn.clear();
+    } else {
+        dropIn = marker + updateSettings(QString(), local).toUtf8();
+    }
+    return true;
 }

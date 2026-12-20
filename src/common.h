@@ -20,12 +20,31 @@
 
 //Qt
 #include <QFlags>
+#include <QJsonObject>
+#include <QStringList>
 #include <QHash>
 #include <QString>
 
 using Settings = QHash<QString, QString>;
 Settings readSettings(const QString &source);
 QString updateSettings(const QString &source, const Settings &values);
+
+struct GrubSettings {
+    QString source;
+    QString overridePath;
+    QByteArray overrideData;
+    QByteArray revision;
+    Settings values;
+    Settings origins;
+    Settings inherited;
+    Settings overrides;
+    QStringList files;
+    QString errorPath;
+
+    static GrubSettings load(const QString &path, const QString &source);
+    QJsonObject changes(const Settings &edited) const;
+    bool render(const QJsonObject &changes, QByteArray &mainFile, QByteArray &dropIn) const;
+};
 
 enum LoadOperation {
     NoOperation = 0x0,

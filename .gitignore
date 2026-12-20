@@ -30,3 +30,12 @@ cmake-build-debug*
 /compile_commands.json
 .clangd
 .cache
+
+# dpkg-buildpackage and debhelper
+/obj-*/
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/files
+/debian/*.debhelper.log
+/debian/*.substvars
+/debian/kcm-grub2/

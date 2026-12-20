@@ -1324,3 +1324,126 @@ msgstr "Не удалось прочитать созданное меню GRUB.
 
 msgid "Cannot write the GRUB menu."
 msgstr "Не удалось записать меню GRUB."
+
+msgid "Next boot only"
+msgstr "Только для следующей загрузки"
+
+msgid "Hide the GRUB menu and boot immediately"
+msgstr "Скрыть меню GRUB и загрузиться сразу"
+
+msgid "GRUB theme"
+msgstr "Тема GRUB"
+
+msgid "Restore GRUB settings"
+msgstr "Восстановление настроек GRUB"
+
+msgid "Restore the original configuration, remove local overrides and regenerate the menu now?"
+msgstr "Восстановить исходную конфигурацию, убрать локальные переопределения и заново создать меню?"
+
+msgid "Cannot safely merge %1. Saving is disabled."
+msgstr "Не удалось безопасно учесть файл %1. Сохранение отключено."
+
+msgid "Additional settings from %1"
+msgstr "Дополнительные настройки из файлов %1"
+
+msgid "Use the default entry"
+msgstr "Использовать запись по умолчанию"
+
+msgid "Clear value"
+msgstr "Очистить значение"
+
+msgid "Review GRUB changes"
+msgstr "Проверка изменений GRUB"
+
+msgid "Apply these changes and regenerate the GRUB menu?"
+msgstr "Применить изменения и заново создать меню GRUB?"
+
+msgid "The default entry starts immediately. The menu and theme may not be visible."
+msgstr "Запись по умолчанию запустится сразу. Меню и тема могут не отображаться."
+
+msgid "Wait indefinitely for a selection."
+msgstr "Ожидать выбора без ограничения времени."
+
+msgid "Show the menu while the timer runs."
+msgstr "Показывать меню до истечения времени ожидания."
+
+msgid "Press Esc during the timeout to show the menu."
+msgstr "Чтобы открыть меню, нажмите Esc до истечения времени ожидания."
+
+msgid "Brown"
+msgstr "Коричневый"
+
+msgid "No theme"
+msgstr "Без темы"
+
+msgid "%1 (system)"
+msgstr "%1 (системная)"
+
+msgid "Custom theme file…"
+msgstr "Другой файл темы…"
+
+msgid "Configured in %1"
+msgstr "Параметр задан в %1"
+
+msgid "Current grub.cfg: %1"
+msgstr "В текущем grub.cfg указано %1"
+
+msgid "A theme takes precedence over the wallpaper and menu colors."
+msgstr "Тема имеет приоритет перед фоном и цветами меню."
+
+msgid "Cannot read the selected theme."
+msgstr "Не удалось прочитать выбранную тему."
+
+msgid "Theme background: %1"
+msgstr "Фон темы из %1"
+
+msgid "Settings and sources"
+msgstr "Параметры и их источники"
+
+msgid "Menu generators"
+msgstr "Сценарии создания меню"
+
+msgid "Generated menu"
+msgstr "Созданное меню"
+
+msgid "GRUB environment"
+msgstr "Переменные окружения GRUB"
+
+msgid "Check menu syntax"
+msgstr "Проверить синтаксис меню"
+
+msgid "Diagnostics"
+msgstr "Диагностика"
+
+msgid "No syntax errors in the loaded grub.cfg."
+msgstr "В загруженном grub.cfg синтаксических ошибок нет."
+
+msgid "Could not validate grub.cfg."
+msgstr "Файл grub.cfg не прошёл проверку."
+
+msgid "Another GRUB update is in progress."
+msgstr "Уже выполняется обновление GRUB."
+
+msgid "Invalid GRUB settings."
+msgstr "Недопустимые параметры GRUB."
+
+msgid "The generated menu lost its boot entries or Linux kernels. The previous menu was kept."
+msgstr "В новом меню пропали загрузочные записи или ядра Linux. Сохранено прежнее меню."
+
+msgid "GRUB did not load the selected theme. Check the file and gfxterm output."
+msgstr "GRUB не подключил выбранную тему. Проверьте файл и вывод через gfxterm."
+
+msgid "GRUB may not be able to clear the next boot entry on this device."
+msgstr "На этом устройстве GRUB может не суметь сбросить запись после однократной загрузки."
+
+msgid "The selected entry is missing from the new menu."
+msgstr "В новом меню нет выбранной записи."
+
+msgid "Seconds, −1 to wait indefinitely"
+msgstr "Секунды, −1 для ожидания без ограничения"
+
+msgid "Package files stay unchanged. Local overrides: %1"
+msgstr "Файлы пакетов останутся без изменений. Локальные параметры в %1"
+
+msgid "The generated menu does not contain the requested value of %1."
+msgstr "В созданном меню отсутствует заданное значение %1."

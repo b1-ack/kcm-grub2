@@ -2,6 +2,8 @@
 #include "common.h"
 #include "entry.h"
 #include <QDebug>
+#include <QTemporaryDir>
+#include <QFile>
 
 int main()
 {
@@ -38,5 +40,35 @@ int main()
         || entry.fullTitle() != QLatin1String("More options>Kernel 1")) {
         return 4;
     }
+    QTemporaryDir dir;
+    if (!dir.isValid()) return 5;
+    const auto path = dir.filePath(QStringLiteral("grub"));
+    if (!QDir().mkdir(path + QStringLiteral(".d"))) return 6;
+    auto write = [](const QString &file, const QByteArray &bytes) {
+        QFile output(file);
+        return output.open(QIODevice::WriteOnly) && output.write(bytes) == bytes.size();
+    };
+    const auto pkg = path + QStringLiteral(".d/67theme.cfg");
+    if (!write(pkg, "GRUB_THEME=\"/boot/grub/themes/poly/theme.txt\"\nGRUB_CMDLINE_LINUX_DEFAULT='quiet splash'\n")
+        || !write(path + QStringLiteral(".d/eac.cfg"), "GRUB_CMDLINE_LINUX_DEFAULT=\"$GRUB_CMDLINE_LINUX_DEFAULT a=b\"\n")) return 7;
+    auto config = GrubSettings::load(path, source);
+    const auto theme = QStringLiteral("GRUB_THEME");
+    const auto cmdline = QStringLiteral("GRUB_CMDLINE_LINUX_DEFAULT");
+    if (unquoteWord(config.values.value(cmdline)) != QLatin1String("quiet splash a=b") || config.origins.value(theme) != pkg
+        || !config.changes(config.values).isEmpty()) return 8;
+    QByteArray main, local;
+    auto changed = config.values;
+    changed[QStringLiteral("GRUB_TIMEOUT")] = QStringLiteral("0");
+    changed[QStringLiteral("GRUB_TIMEOUT_STYLE")] = QStringLiteral("hidden");
+    if (!config.render(config.changes(changed), main, local) || !local.isEmpty()
+        || main.contains("GRUB_THEME") || !main.contains("GRUB_TIMEOUT=0") || !main.contains("GRUB_TIMEOUT_STYLE=hidden")) return 9;
+    changed.remove(theme);
+    if (!config.render(config.changes(changed), main, local) || !local.contains("GRUB_THEME=")
+        || local.contains("GRUB_CMDLINE") || !write(config.overridePath, local)) return 10;
+    auto masked = GrubSettings::load(path, source);
+    if (!unquoteWord(masked.values.value(theme)).isEmpty() || masked.revision == config.revision) return 11;
+    if (!masked.render(masked.changes(config.values), main, local) || !local.isEmpty() || main != source.toUtf8()) return 12;
+    if (config.render({{theme, QStringLiteral("foo\nbar")}}, main, local)
+        || config.render({{QStringLiteral("OTHER"), QStringLiteral("x")}}, main, local)) return 13;
     return 0;
 }

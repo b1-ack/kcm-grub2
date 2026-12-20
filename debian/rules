@@ -17,3 +17,7 @@ override_dh_auto_configure:
 		-DGRUB_MEMTEST=/etc/grub.d/20_memtest86+ \
 		-DGRUB_LOCALE=/boot/grub/locale \
 		-DCMAKE_DISABLE_FIND_PACKAGE_ImageMagick=ON
+
+override_dh_auto_install:
+	dh_auto_install
+	install -Dm755 debian/06_kcm_grub2_colors debian/kcm-grub2/etc/grub.d/06_kcm_grub2_colors

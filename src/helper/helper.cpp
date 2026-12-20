@@ -23,6 +23,8 @@
 
 //Qt
 #include <QSaveFile>
+#include <QJsonDocument>
+#include <QLockFile>
 #include <QStorageInfo>
 #include <QTemporaryDir>
 #include <QDebug>
@@ -97,18 +99,9 @@ static bool replaceFile(const QString &name, const QByteArray &data)
     return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
 }
 
-ActionReply Helper::defaults(QVariantMap)
+ActionReply Helper::defaults(QVariantMap args)
 {
-    QFile backup(grubConfigPath() + QStringLiteral(".original"));
-    QFile current(grubConfigPath());
-    if (!backup.open(QIODevice::ReadOnly) || !current.open(QIODevice::ReadOnly)) {
-        return failure(i18n("Cannot read the original GRUB configuration."));
-    }
-    const auto data = backup.readAll();
-    if (data.isEmpty() || backup.error() != QFile::NoError) {
-        return failure(i18n("Cannot read the original GRUB configuration."));
-    }
-    return save({{QStringLiteral("original"), current.readAll()}, {QStringLiteral("rawConfigFileContents"), data}});
+    return apply(args, true);
 }
 
 ActionReply Helper::install(QVariantMap args)
@@ -241,21 +234,66 @@ ActionReply Helper::load(QVariantMap args)
 }
 ActionReply Helper::save(QVariantMap args)
 {
+    return apply(args, false);
+}
+
+static bool writeOverride(const QString &path, const QByteArray &data)
+{
+    if (data.isEmpty()) {
+        return !QFile::exists(path) || QFile::remove(path);
+    }
+    return replaceFile(path, data);
+}
+
+ActionReply Helper::apply(const QVariantMap &args, bool restore)
+{
+    QLockFile lock(grubConfigPath() + QStringLiteral(".kcm.lock"));
+    if (!lock.tryLock()) {
+        return failure(i18n("Another GRUB update is in progress."));
+    }
     QFile file(grubConfigPath());
     if (!file.open(QIODevice::ReadOnly)) {
         return failure(file.errorString());
     }
     const auto original = file.readAll();
-    if (file.error() != QFile::NoError || original != args.value(QStringLiteral("original")).toByteArray()) {
+    const auto settings = GrubSettings::load(grubConfigPath(), QString::fromUtf8(original));
+    if (file.error() != QFile::NoError || original != settings.source.toUtf8() || original.contains('\0')
+        || settings.revision != args.value(QStringLiteral("revision")).toByteArray() || !settings.errorPath.isEmpty()) {
         return failure(i18n("GRUB settings changed on disk. Reload before saving."));
     }
     file.close();
-    const QString backup = grubConfigPath() + QStringLiteral(".original");
-    if (!QFile::exists(backup) && !file.copy(backup)) {
-        return failure(file.errorString());
-    }
 
-    const auto contents = args.value(QStringLiteral("rawConfigFileContents")).toByteArray();
+    QFile backup(grubConfigPath() + QStringLiteral(".original"));
+    QByteArray contents, dropIn;
+    const auto document = QJsonDocument::fromJson(args.value(QStringLiteral("changes")).toByteArray());
+    const auto changes = document.object();
+    if (restore) {
+        if (!backup.open(QIODevice::ReadOnly)) {
+            return failure(i18n("Cannot read the original GRUB configuration."));
+        }
+        contents = backup.readAll();
+        if (contents.isEmpty() || backup.error() != QFile::NoError) {
+            return failure(i18n("Cannot read the original GRUB configuration."));
+        }
+    } else {
+        if (!document.isObject() || !settings.render(changes, contents, dropIn)) {
+            return failure(i18n("Invalid GRUB settings."));
+        }
+        if (!backup.exists() && !file.copy(backup.fileName())) {
+            return failure(file.errorString());
+        }
+    }
+    const bool changeMain = original != contents;
+    const bool changeOverride = settings.overrideData != dropIn;
+    QFile previous(grubMenuPath());
+    if (!previous.open(QIODevice::ReadOnly)) {
+        return failure(previous.errorString());
+    }
+    const auto previousMenu = previous.readAll();
+    if (previous.error() != QFile::NoError) {
+        return failure(previous.errorString());
+    }
+    previous.close();
     const auto savedEntry = args.value(QStringLiteral("rawDefaultEntry")).toString();
     const auto language = args.value(QStringLiteral("LANGUAGE")).toByteArray();
     const auto permissions = QFile::permissions(grubMemtestPath());
@@ -264,16 +302,37 @@ ActionReply Helper::save(QVariantMap args)
     if (!staging.isValid()) {
         return failure(staging.errorString());
     }
-    if (!replaceFile(grubConfigPath(), contents)) {
+    if (changeMain && !replaceFile(grubConfigPath(), contents)) {
         return failure(i18n("Cannot write the GRUB configuration."));
     }
+    bool overrideWritten = false;
+    bool envWritten = false;
+    QByteArray oldEnv;
     const auto rollback = [&](ActionReply error) {
-        const bool restored = replaceFile(grubConfigPath(), original);
-        if ((toggle && !QFile::setPermissions(grubMemtestPath(), permissions)) || !restored) {
+        bool restored = true;
+        if (changeMain) {
+            restored &= replaceFile(grubConfigPath(), original);
+        }
+        if (overrideWritten) {
+            restored &= writeOverride(settings.overridePath, settings.overrideData);
+        }
+        if (envWritten) {
+            restored &= replaceFile(grubEnvPath(), oldEnv);
+        }
+        if (toggle) {
+            restored &= QFile::setPermissions(grubMemtestPath(), permissions);
+        }
+        if (!restored) {
             return failure(i18n("Could not restore the previous GRUB settings."));
         }
         return error;
     };
+    if (changeOverride) {
+        if (!writeOverride(settings.overridePath, dropIn)) {
+            return rollback(failure(i18n("Cannot write the GRUB configuration.")));
+        }
+        overrideWritten = true;
+    }
     if (toggle) {
         const auto flags = QFile::ExeOwner | QFile::ExeUser | QFile::ExeGroup | QFile::ExeOther;
         const auto updated = args.value(QStringLiteral("memtest")).toBool() ? permissions | flags : permissions & ~flags;
@@ -295,20 +354,102 @@ ActionReply Helper::save(QVariantMap args)
     if (result.failed()) {
         return rollback(result);
     }
+    const auto checker = grubMkconfigExePath().endsWith(QLatin1String("grub2-mkconfig"))
+        ? QStringLiteral("grub2-script-check") : QStringLiteral("grub-script-check");
+    auto syntax = executeCommand({checker, output});
+    if (syntax.failed()) {
+        return rollback(syntax);
+    }
     QFile generated(output);
     if (!generated.open(QIODevice::ReadOnly) || !generated.size()) {
         return rollback(failure(i18n("Cannot read the generated GRUB menu.")));
     }
     const auto menu = generated.readAll();
+    const auto text = QString::fromUtf8(menu);
+    const QRegularExpression entry(QStringLiteral("^[ \\t]*menuentry\\s+"), QRegularExpression::MultilineOption);
+    const QRegularExpression kernel(QStringLiteral("^[ \\t]*linux(?:efi|16)?\\s+"), QRegularExpression::MultilineOption);
+    if (!text.contains(entry) || (QString::fromUtf8(previousMenu).contains(kernel) && !text.contains(kernel))) {
+        return rollback(failure(i18n("The generated menu lost its boot entries or Linux kernels. The previous menu was kept.")));
+    }
+    const auto theme = changes.value(QStringLiteral("GRUB_THEME")).toString();
+    const QRegularExpression themeLine(QStringLiteral("^[ \\t]*set theme=(.+)$"), QRegularExpression::MultilineOption);
+    const auto generatedTheme = themeLine.match(text).captured(1).trimmed();
+    if (!theme.isEmpty() && (!QFileInfo(theme).isFile() || generatedTheme.isEmpty()
+        || !generatedTheme.endsWith(QLatin1Char('/') + QFileInfo(theme).fileName()))) {
+        return rollback(failure(i18n("GRUB did not load the selected theme. Check the file and gfxterm output.")));
+    }
+    for (auto it = changes.begin(); it != changes.end(); ++it) {
+        if (it.value().isNull()) {
+            continue;
+        }
+        const auto key = it.key();
+        if (key == QLatin1String("GRUB_TIMEOUT") || key == QLatin1String("GRUB_TIMEOUT_STYLE")) {
+            const auto variable = key.mid(5).toLower();
+            const QRegularExpression setting(QStringLiteral("^[ \\t]*set %1=%2[ \\t]*$").arg(variable, QRegularExpression::escape(it.value().toString())),
+                                              QRegularExpression::MultilineOption);
+            if (!text.contains(setting)) {
+                return rollback(failure(i18n("The generated menu does not contain the requested value of %1.", key)));
+            }
+        }
+    }
+    if (!previous.open(QIODevice::ReadOnly) || previous.readAll() != previousMenu || previous.error() != QFile::NoError) {
+        return rollback(failure(i18n("GRUB settings changed on disk. Reload before saving.")));
+    }
+    previous.close();
     QSaveFile destination(grubMenuPath());
     if (generated.error() != QFile::NoError || !destination.open(QIODevice::WriteOnly)
         || destination.write(menu) != menu.size()) {
         return rollback(failure(i18n("Cannot write the GRUB menu.")));
     }
-    if (!savedEntry.isEmpty()) {
-        auto entryResult = executeCommand({grubSetDefaultExePath(), savedEntry});
-        if (entryResult.failed()) {
-            return rollback(entryResult);
+    const auto next = args.value(QStringLiteral("nextEntry")).toString();
+    const bool updateNext = args.contains(QStringLiteral("nextEntry"));
+    if (!savedEntry.isEmpty() || updateNext) {
+        QFile env(grubEnvPath());
+        if (!env.open(QIODevice::ReadOnly)) {
+            return rollback(failure(env.errorString()));
+        }
+        oldEnv = env.readAll();
+        if (oldEnv.isEmpty() || env.error() != QFile::NoError || savedEntry.startsWith(QLatin1Char('-'))
+            || savedEntry.contains(QLatin1Char('\n'))) {
+            return rollback(failure(i18n("Invalid GRUB settings.")));
+        }
+        env.close();
+        const auto edit = grubMkconfigExePath().endsWith(QLatin1String("grub2-mkconfig"))
+            ? QStringLiteral("grub2-editenv") : QStringLiteral("grub-editenv");
+        if (updateNext) {
+            const auto previousNext = args.value(QStringLiteral("previousNext")).toString();
+            const auto actual = QRegularExpression(QStringLiteral("^next_entry=(.*)$"), QRegularExpression::MultilineOption)
+                                    .match(QString::fromUtf8(oldEnv)).captured(1);
+            if (previousNext != actual || next.contains(QLatin1Char('\n')) || next.contains(QChar::Null)) {
+                return rollback(failure(i18n("GRUB settings changed on disk. Reload before saving.")));
+            }
+            if (!next.isEmpty() && next != actual) {
+                const auto probe = executeCommand({grubProbeExePath(), QStringLiteral("--target=abstraction"), grubEnvPath()});
+                const auto devices = probe.data().value(QStringLiteral("output")).toByteArray();
+                if (probe.failed() || devices.contains("diskfilter") || devices.contains("lvm") || !text.contains(QStringLiteral("next_entry"))) {
+                    return rollback(failure(i18n("GRUB may not be able to clear the next boot entry on this device.")));
+                }
+                for (const auto &part : next.split(QLatin1Char('>'))) {
+                    if (part.isEmpty() || !text.contains(part)) {
+                        return rollback(failure(i18n("The selected entry is missing from the new menu.")));
+                    }
+                }
+            }
+        }
+        envWritten = true;
+        if (!savedEntry.isEmpty()) {
+            auto entryResult = executeCommand({grubSetDefaultExePath(), savedEntry});
+            if (entryResult.failed()) {
+                return rollback(entryResult);
+            }
+        }
+        if (updateNext) {
+            auto nextResult = next.isEmpty()
+                ? executeCommand({edit, grubEnvPath(), QStringLiteral("unset"), QStringLiteral("next_entry")})
+                : executeCommand({edit, grubEnvPath(), QStringLiteral("set"), QStringLiteral("next_entry=") + next});
+            if (nextResult.failed()) {
+                return rollback(nextResult);
+            }
         }
     }
     if (!destination.commit()) {

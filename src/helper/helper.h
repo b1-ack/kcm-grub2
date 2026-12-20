@@ -28,6 +28,7 @@ class Helper : public QObject
 public:
     Helper();
 private:
+    ActionReply apply(const QVariantMap &args, bool restore);
     ActionReply executeCommand(const QStringList &command);
 
 public Q_SLOTS:

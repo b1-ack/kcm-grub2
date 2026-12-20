@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# grub-mkconfig runs this after the distribution's 05_* theme scripts.
+# Never emit arbitrary text from the environment into grub.cfg.
+valid_color() {
+    case "$1" in
+        black|blue|green|cyan|red|magenta|brown|light-gray|dark-gray|light-blue|light-green|light-cyan|light-red|light-magenta|yellow|white) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+emit_pair() {
+    case "$2" in
+        */*)
+            if valid_color "${2%/*}" && valid_color "${2#*/}"; then
+                printf 'set %s=%s\n' "$1" "$2"
+            fi
+            ;;
+    esac
+}
+
+emit_pair menu_color_normal "${GRUB_COLOR_NORMAL-}"
+emit_pair menu_color_highlight "${GRUB_COLOR_HIGHLIGHT-}"
