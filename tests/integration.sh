@@ -66,7 +66,7 @@ TEST
 chmod +x mkconfig
 sed -i '/KAUTH_HELPER_MAIN/d' src/helper/helper.cpp
 cat >>CMakeLists.txt <<'TEST'
-add_executable(smoke tests/integration.cpp src/helper/helper.cpp src/common.cpp src/menu.cpp src/assets.cpp)
+add_executable(smoke tests/integration.cpp src/helper/helper.cpp src/helper/systems.cpp src/common.cpp src/menu.cpp src/assets.cpp)
 target_include_directories(smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/src/helper)
 target_compile_definitions(smoke PRIVATE TRANSLATION_DOMAIN="kcm-grub2")
 target_link_libraries(smoke PRIVATE KF6::KCMUtils KF6::AuthCore KF6::I18n Qt6::Widgets)
@@ -86,6 +86,15 @@ TEST
     echo '{"version":1,"items":[],"scripts":[{"name":"21_linux_proxy","original":true}]}' >grub.kcm-menu.json
     build/bin/10_menu >proxy.cfg
     test "$(grep -c Unfiltered proxy.cfg)" = 1
+    printf '#!/bin/sh\n#THIS IS A GRUB PROXY SCRIPT\n"%s/scripts/proxifiedScripts/linux"|"%s/scripts/bin/grubcfg_proxy" test\n' "$PWD" "$PWD" >scripts/22_linux_proxy
+    printf '#!/bin/sh\necho "menuentry other { true; }"\n' >scripts/proxifiedScripts/other
+    printf '#!/bin/sh\n#THIS IS A GRUB PROXY SCRIPT\n# second source\necho "menuentry filtered { true; }"\nexit 0\n"%s/scripts/proxifiedScripts/other" | "%s/scripts/bin/grubcfg_proxy" test\n' "$PWD" "$PWD" >scripts/23_other_proxy
+    chmod +x scripts/23_other_proxy scripts/proxifiedScripts/other
+    echo '{"version":1,"items":[],"scripts":[{"name":"22_linux_proxy","unfiltered":true}]}' >grub.kcm-menu.json
+    build/bin/10_menu >proxy.cfg
+    test "$(grep -c Unfiltered proxy.cfg)" = 1
+    grep -q filtered proxy.cfg
+    chmod -x scripts/23_other_proxy
     echo "Proxy OK"
     mv grub.kcm-menu.json proxy.json
     chmod -x scripts/21_linux_proxy scripts/22_linux_proxy

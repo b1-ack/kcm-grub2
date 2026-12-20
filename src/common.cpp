@@ -248,3 +248,43 @@ bool GrubSettings::render(const QJsonObject &delta, QByteArray &mainFile, QByteA
     }
     return true;
 }
+
+// A local BURG defaults file is sourced by burg-mkconfig. Only change
+// literal assignments. Preserve all other shell lines byte for byte.
+QStringList burgFields()
+{
+    return {QStringLiteral("GRUB_DEFAULT"),QStringLiteral("GRUB_TIMEOUT"),QStringLiteral("GRUB_THEME"),
+            QStringLiteral("GRUB_FOLD"),QStringLiteral("GRUB_GFXMODE"),QStringLiteral("GRUB_CMDLINE_LINUX"),
+            QStringLiteral("GRUB_CMDLINE_LINUX_DEFAULT"),QStringLiteral("GRUB_DISABLE_OS_PROBER"),
+            QStringLiteral("GRUB_DISABLE_RECOVERY"),QStringLiteral("GRUB_SAVEDEFAULT")};
+}
+
+bool burgDefaults(const QByteArray &original,const QJsonObject &changes,QByteArray &output)
+{
+    const auto source=QString::fromUtf8(original);
+    auto values=readSettings(source);
+    const auto fields=burgFields();
+    for (auto it=changes.begin();it!=changes.end();++it) {
+        const auto value=it.value().toString();
+        if (!fields.contains(it.key()) || !it.value().isString() || value.contains(QChar::Null)
+            || value.contains(QLatin1Char('\n')) || value.contains(QLatin1Char('\r'))) return false;
+        if (it.key()==QStringLiteral("GRUB_TIMEOUT") && !value.isEmpty()) {
+            bool ok;
+            const auto seconds=value.toInt(&ok);
+            if (!ok || seconds < -1 || value!=QString::number(seconds)) return false;
+        }
+        if (value.isEmpty()) values.remove(it.key());
+        else values.insert(it.key(),quoteWord(value));
+    }
+    output=updateSettings(source,values).toUtf8();
+    return true;
+}
+
+QString proberKey(const QString &device,const QString &uuid)
+{
+    if (uuid.isEmpty()) return {};
+    QString key=uuid;
+    if (device.contains(QLatin1Char('@'))) key+=QLatin1Char('@')+device.section(QLatin1Char('@'),1);
+    static const QRegularExpression separator(QStringLiteral("[\\s,;]"));
+    return key.contains(separator)?QString():key;
+}

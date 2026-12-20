@@ -39,12 +39,17 @@ int main(int argc, char **argv)
         available << name;
     }
     QStringList active;
-    bool originals=false;
+    bool originals=false; // compatibility with earlier all-or-nothing policies
+    QSet<QString> unfiltered;
     for (const auto &value : layout.value(u"scripts"_s).toArray()) {
         const auto script = value.toObject();
         originals |= script.value(u"original"_s).toBool();
         const auto name = script.value(u"name"_s).toString();
         if (name == u"00_header"_s || !available.removeOne(name)) continue;
+        if (script.value(u"unfiltered"_s).toBool()) {
+            const auto source=originalGenerator(directory.absoluteFilePath(name));
+            if (!source.isEmpty()) unfiltered.insert(source);
+        }
         if (!script.value(u"disabled"_s).toBool()) active << name;
     }
     if (available.removeOne(u"00_header"_s)) active.prepend(u"00_header"_s);
@@ -53,8 +58,8 @@ int main(int argc, char **argv)
     QSet<QString> ran;
     for (const auto &name : std::as_const(active)) {
         const auto path = directory.absoluteFilePath(name);
-        const auto original=originals?originalGenerator(path):QString();
-        const auto executable=original.isEmpty()?path:original;
+        const auto original=originalGenerator(path);
+        const auto executable=!original.isEmpty() && (originals || unfiltered.contains(original)) ? original : path;
         if (ran.contains(executable)) continue;
         ran.insert(executable);
         QProcess proc;

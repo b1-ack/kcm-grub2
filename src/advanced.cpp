@@ -64,7 +64,10 @@ void KCMGRUB2::addVariable(const QString &key)
 
 void KCMGRUB2::setupAdvanced()
 {
-    auto *other = new QPushButton(i18n("Open mounted system…"));
+    auto *probe = new QPushButton(i18n("Detect systems…"));
+    ui->formLayout_6->addRow(probe);
+    connect(probe,&QPushButton::clicked,this,&KCMGRUB2::discoverSystems);
+    auto *other = new QPushButton(i18n("Other systems and BURG"));
     ui->gridLayout_8->addWidget(other,1,0);
     connect(other,&QPushButton::clicked,this,&KCMGRUB2::openEnvironment);
     auto *page = new QWidget;

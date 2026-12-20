@@ -22,15 +22,19 @@ QString originalGenerator(const QString &path)
     if (!path.endsWith(u"_proxy"_s)) return {};
     QFile wrapper(path);
     if (!wrapper.open(QIODevice::ReadOnly)) return {};
-    const auto lines=wrapper.read(4096).split('\n');
-    if (lines.size()<3 || lines.at(1)!="#THIS IS A GRUB PROXY SCRIPT") return {};
+    const QString header=QString::fromUtf8(wrapper.read(16384));
+    if (!header.contains(u"#THIS IS A GRUB PROXY SCRIPT"_s)) return {};
     const auto root=QFileInfo(path).absolutePath();
     const QString prefix=root+u"/proxifiedScripts/"_s;
-    const auto line=QString::fromUtf8(lines.at(2));
-    if (!line.startsWith(u"'"_s+prefix)) return {};
-    const auto stop=line.indexOf(u"' | "_s+root+u"/bin/grubcfg_proxy "_s);
-    if (stop<=prefix.size()+1) return {};
-    const auto file=line.mid(1,stop-1);
+    // Recognize simple literal paths only. A wrapper with additional
+    // shell logic is still usable through normal distribution execution.
+    static const QRegularExpression pipe(QStringLiteral(
+        R"rx(^[ \t]*(?:exec[ \t]+)?(['"]?)(/[^'"|\s]+)\1[ \t]*\|[ \t]*(['"]?)(/[^'"|\s]+)\3(?:\s|$))rx"),
+        QRegularExpression::MultilineOption);
+    const auto match=pipe.match(header);
+    if (!match.hasMatch() || match.captured(4)!=root+u"/bin/grubcfg_proxy"_s) return {};
+    const auto file=match.captured(2);
+    if (!file.startsWith(prefix)) return {};
     const auto name=file.mid(prefix.size());
     const QFileInfo info(file);
     if (name.contains(u'/') || name.startsWith(u'.') || !info.isFile() || !info.isExecutable()

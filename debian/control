@@ -23,7 +23,7 @@ Rules-Requires-Root: no
 Package: kcm-grub2
 Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}, grub2-common, systemsettings (>= 4:6.0)
-Recommends: os-prober, packagekit
+Recommends: os-prober, packagekit, udisks2
 Description: GRUB 2 configuration module for KDE Plasma 6
  Configure boot entries, menu appearance, timeouts and advanced GRUB
  variables from System Settings. Privileged operations use KDE KAuth.

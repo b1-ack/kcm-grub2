@@ -68,7 +68,10 @@ id or by generator and title, then applies the saved changes. An explicit
 code edit pins the commands, including any versioned kernel filenames.
 Restore generated code to resume tracking the distribution's commands.
 Simple Grub Customizer proxy scripts are used by default. The Generators
-dialog can use the underlying executable once instead of multiple wrappers.
+dialog shows script source and lets you choose the underlying executable
+once per source instead of running all its wrappers. This works for simple
+literal paths to proxifiedScripts and bin/grubcfg_proxy. Other wrappers
+remain under the control of their existing scripts.
 This affects the next generation. The preview starts from the last loaded
 output so newly discovered entries only appear after regeneration.
 
@@ -90,13 +93,31 @@ Only local copies marked by this module can be deleted. Font imports accept
 PF2 or use grub-mkfont for TrueType/OpenType files. Use trusted themes and
 fonts. GRUB theme rendering is separate from the menu syntax check.
 
-Open mounted system works with directories accessible to the current user,
-including a separate boot volume. It supports grub, grub2 and burg paths.
-It never mounts volumes, runs target system scripts or enters a chroot.
-Saving writes the selected file and keeps a .kcm-backup alongside it.
-Offline menu edits can be overwritten by a target system update. Export
-the layout before leaving the editor. BURG uses burg-script-check if
-installed, otherwise only GRUB-compatible syntax is checked.
+Other systems and BURG in Advanced lists local volumes via KDE Solid.
+Opening a selected device mounts it if necessary. A separate /boot can be
+selected explicitly or matched by UUID in the target fstab. On close the
+module attempts to detach volumes that it mounted, in reverse order.
+Already mounted volumes stay mounted. Protected files require KAuth and a
+separate device mounted at the selected root. Symlinks and the live GRUB
+configuration are rejected by the secondary system helper.
+
+The editor handles grub, grub2 and burg paths. It stores the previous file
+as .kcm-backup. A target system update can overwrite direct menu edits.
+Export your layout before leaving the editor. Regenerate foreign defaults
+from the target OS. The module does not execute a foreign installation's
+scripts. Local BURG supports defaults, menu editing and a preview from
+/usr/sbin/burg-mkconfig. Without /usr/bin/burg-script-check only GRUB
+syntax is checked. BURG itself must already be installed.
+
+OS discovery
+------------
+
+Detect systems in General runs os-prober on request through KAuth.
+Probing may mount disks temporarily. Only scan trusted storage. The list
+uses GRUB_OS_PROBER_SKIP_LIST with filesystem UUIDs and EFI paths, and
+GRUB_TOP_LEVEL_OS_PROBER to order the detected systems. Multiple entries
+sharing the same exclusion key are grouped. Apply regenerates the menu.
+A system hidden by a proxy or a menu rule may remain hidden.
 
 Testing
 -------

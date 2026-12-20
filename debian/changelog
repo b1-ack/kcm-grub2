@@ -11,5 +11,6 @@ kcm-grub2 (0.7.0+b1ack) unstable; urgency=medium
   * Edit mounted system configurations and validate generated menus.
   * Parse compact Grub Customizer submenu headers without a space before {.
   * Exercise the editor and boot selection with a proxy-style submenu.
+  * Add OS discovery, filter selection, volume setup and BURG editing.
 
  -- B1ackOS <support@b1ack.net>  Sun, 20 Dec 2026 10:00:00 +0000

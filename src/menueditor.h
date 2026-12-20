@@ -14,10 +14,12 @@ class MenuEditor : public QWidget
     Q_OBJECT
 public:
     explicit MenuEditor(QWidget *parent = nullptr);
+    void setChecker(const QString &checker) { m_checker=checker; }
     void load(const QString &original, const QByteArray &policy, const QString &scriptDir);
     QByteArray policy() const;
     QString preview(QString &error) const;
     bool changed() const { return m_dirty; }
+    bool generatorEnabled(const QString &suffix) const;
     void resetOrder();
     bool rebase(const QString &source);
 Q_SIGNALS:
@@ -48,6 +50,7 @@ private:
     QList<QJsonObject> m_history;
     QByteArray m_initial;
     QString m_dir;
+    QString m_checker=QStringLiteral("grub-script-check");
     int m_position = 0;
     bool m_loading = false;
     bool m_dirty = false;

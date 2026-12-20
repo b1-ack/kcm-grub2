@@ -470,3 +470,19 @@ Description[zh_CN]=保存 GRUB2 启动引导程序设置需要管理员权限
 Description[zh_TW]=儲存 GRUB2 開機載入器設定需要管理者權限
 Policy=auth_admin
 Persistence=session
+
+[org.kde.kcontrol.kcmgrub2.probe]
+Name=Detect installed operating systems
+Name[ru]=Поиск установленных операционных систем
+Description=Scan local partitions with os-prober
+Description[ru]=Проверить локальные разделы с помощью os-prober
+Policy=auth_admin
+Persistence=session
+
+[org.kde.kcontrol.kcmgrub2.environment]
+Name=Manage another boot environment
+Name[ru]=Управление другой загрузочной средой
+Description=Read or update boot files on a mounted system or manage local BURG
+Description[ru]=Чтение и изменение загрузочных файлов подключённой системы или локального BURG
+Policy=auth_admin
+Persistence=session

@@ -1732,3 +1732,69 @@ msgstr "Записать GRUB на выбранное устройство? Те
 
 msgid "Use original generators without Grub Customizer filters"
 msgstr "Использовать исходные генераторы без фильтров Grub Customizer"
+
+msgid "Detect systems…"
+msgstr "Найти системы…"
+
+msgid "Other systems and BURG"
+msgstr "Другие системы и BURG"
+
+msgid "Install the os-prober package first."
+msgstr "Сначала установите пакет os-prober."
+
+msgid "Enable the os-prober generator in Boot menu before scanning."
+msgstr "Перед поиском включите генератор os-prober на вкладке «Меню загрузки»."
+
+msgid "Scan attached disks now? Probing may temporarily mount filesystems. Only scan trusted drives."
+msgstr "Проверить подключённые диски? При поиске файловые системы могут быть временно смонтированы. Проверяйте только доверенные накопители."
+
+msgid "Detecting operating systems…"
+msgstr "Поиск операционных систем…"
+
+msgid "No other operating systems detected."
+msgstr "Других операционных систем не найдено."
+
+msgid "Checked systems are included on Apply. Systems without a filesystem UUID cannot be excluded individually."
+msgstr "Нажмите «Применить», чтобы включить отмеченные системы в меню. Системы без UUID файловой системы нельзя исключить по отдельности."
+
+msgid "Operating system"
+msgstr "Операционная система"
+
+msgid "List first"
+msgstr "Показывать первой"
+
+msgid "The first system cannot be excluded."
+msgstr "Нельзя исключить систему, выбранную для показа первой."
+
+msgid "Generate a BURG menu from local settings, review it and save to apply."
+msgstr "Пересоздайте меню BURG по локальным параметрам, проверьте результат и сохраните его."
+
+msgid "After saving defaults, open the BURG menu and regenerate it."
+msgstr "После сохранения параметров откройте меню BURG и пересоздайте его."
+
+msgid "Regenerate BURG…"
+msgstr "Пересоздать меню BURG…"
+
+msgid "Volume operation failed or timed out."
+msgstr "Ошибка подключения или отключения раздела либо истекло время ожидания."
+
+msgid "Local BURG"
+msgstr "BURG текущей системы"
+
+msgid "Selected partitions are mounted when opened. Leave /boot empty to detect it by UUID in fstab. Only volumes mounted here are released on close. Without burg-script-check only GRUB syntax is checked."
+msgstr "Выбранные разделы монтируются при открытии. Оставьте поле /boot пустым для поиска по UUID в fstab. При закрытии отключаются только подключённые здесь разделы. Без burg-script-check проверяется только синтаксис GRUB."
+
+msgid "Select a different system root."
+msgstr "Выберите корневой раздел другой системы."
+
+msgid "Select the separate boot volume manually."
+msgstr "Выберите отдельный раздел /boot вручную."
+
+msgid "Use %1 for /boot?"
+msgstr "Использовать %1 для /boot?"
+
+msgid "Use %1 without Grub Customizer filters"
+msgstr "Использовать %1 без фильтров Grub Customizer"
+
+msgid "View generator source…"
+msgstr "Показать код генератора…"

@@ -8,7 +8,7 @@ if(HAVE_IMAGEMAGICK)
 endif(HAVE_IMAGEMAGICK)
 
 # Set Sources
-set(kcm_grub2_SRCS advanced.cpp environment.cpp themeeditor.cpp assets.cpp themearchive.cpp menueditor.cpp menu.cpp common.cpp entry.cpp installDlg.cpp kcm_grub2.cpp textinputdialog.cpp)
+set(kcm_grub2_SRCS advanced.cpp discovery.cpp environment.cpp themeeditor.cpp assets.cpp themearchive.cpp menueditor.cpp menu.cpp common.cpp entry.cpp installDlg.cpp kcm_grub2.cpp textinputdialog.cpp)
 ki18n_wrap_ui(kcm_grub2_SRCS ../ui/installDlg.ui ../ui/kcm_grub2.ui)
 list(APPEND kcm_grub2_SRCS convertDlg.cpp)
 ki18n_wrap_ui(kcm_grub2_SRCS ../ui/convertDlg.ui)

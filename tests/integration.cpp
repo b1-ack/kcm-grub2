@@ -88,6 +88,8 @@ int main(int argc, char **argv)
     tree->parentWidget()->findChild<QAction *>(u"edit-undo"_s)->trigger();
     CHECK(once->currentData().toString()==u"Advanced options>entry"_s);
     Helper helper;
+    CHECK(helper.environment({{u"root"_s,u"/"_s},{u"relative"_s,u"etc/default/grub"_s}}).failed());
+    CHECK(helper.environment({{u"root"_s,QDir::currentPath()},{u"relative"_s,u"../etc/default/burg"_s}}).failed());
     const auto original = read(grubConfigPath());
     const auto menu = read(grubMenuPath());
     const auto settings = GrubSettings::load(grubConfigPath(), QString::fromUtf8(original));

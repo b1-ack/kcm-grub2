@@ -133,6 +133,7 @@ private:
 
     void setupAdvanced();
     void openEnvironment();
+    void discoverSystems();
     void addVariable(const QString &key);
     void setupDiagnostics();
     std::function<void()> m_refreshDiagnostics;

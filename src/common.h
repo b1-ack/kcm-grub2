@@ -59,6 +59,9 @@ enum LoadOperation {
 Q_DECLARE_FLAGS(LoadOperations, LoadOperation)
 Q_DECLARE_OPERATORS_FOR_FLAGS(LoadOperations)
 
+QString proberKey(const QString &device,const QString &uuid);
+QStringList burgFields();
+bool burgDefaults(const QByteArray &original,const QJsonObject &changes,QByteArray &output);
 QString quoteWord(const QString &word);
 QString unquoteWord(const QString &word);
 

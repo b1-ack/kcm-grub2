@@ -32,6 +32,8 @@ private:
     ActionReply executeCommand(const QStringList &command);
 
 public Q_SLOTS:
+    ActionReply probe(QVariantMap args);
+    ActionReply environment(QVariantMap args);
     ActionReply defaults(QVariantMap args);
     ActionReply install(QVariantMap args);
     ActionReply load(QVariantMap args);

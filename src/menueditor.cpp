@@ -21,6 +21,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMap>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -80,7 +81,7 @@ QDialogButtonBox *buttons(QDialog &dialog, QVBoxLayout *layout)
 
 // Build GRUB commands, never a shell command line. Custom code is only sent
 // to the syntax checker, and never executed by the configuration tool.
-bool editEntry(QWidget *parent, QJsonObject &node)
+bool editEntry(QWidget *parent, QJsonObject &node, const QString &checker)
 {
     QDialog dialog(parent);
     dialog.setWindowTitle(i18n("Boot entry editor"));
@@ -192,7 +193,7 @@ bool editEntry(QWidget *parent, QJsonObject &node)
             return;
         }
         const QString sample = u"menuentry "_s + quote(name) + u" {\n"_s + body + u"\n}\n"_s;
-        const auto syntax = validate(sample, u"grub-script-check"_s);
+        const auto syntax = validate(sample,checker);
         if (!syntax.isEmpty() || parse(sample).items.size() != 1) {
             QMessageBox::warning(&dialog, i18n("Invalid boot entry"), syntax);
             return;
@@ -300,7 +301,7 @@ MenuEditor::MenuEditor(QWidget *parent) : QWidget(parent)
         QJsonObject copy{{u"key"_s,key},{u"id"_s,key.mid(7)},{u"rename"_s,title(node)},
             {u"edit"_s,code(node)},{u"options"_s,QString(u" --id "_s + quote(key.mid(7)) + u" "_s)}};
         if (node.contains(u"template"_s)) copy.insert(u"template"_s,node.value(u"template"_s));
-        if (!editEntry(this,copy)) return;
+        if (!editEntry(this,copy,m_checker)) return;
         auto *duplicate = new QTreeWidgetItem(parentOf(item),item);
         setNode(duplicate,copy);
         m_tree->setCurrentItem(duplicate);
@@ -337,7 +338,7 @@ MenuEditor::MenuEditor(QWidget *parent) : QWidget(parent)
         QString error;
         const auto list = merge(m_base.items,data.value(u"items"_s).toArray(),error);
         const auto menu = BootMenu::render(m_base,list,error);
-        if (error.isEmpty()) error = validate(menu,u"grub-script-check"_s);
+        if (error.isEmpty()) error = validate(menu,m_checker);
         if (!error.isEmpty()) {
             QMessageBox::warning(this,i18n("Invalid saved layout"),error);
             return;
@@ -584,7 +585,7 @@ void MenuEditor::edit(bool create)
         node.insert(u"id"_s,key.mid(7));
         node.insert(u"options"_s,QString(u" --id "_s + quote(key.mid(7)) + u" "_s));
     }
-    if (!editEntry(this,node)) return;
+    if (!editEntry(this,node,m_checker)) return;
     auto *item = selected;
     if (create) {
         auto *parent = folder(selected) ? selected : selected ? parentOf(selected) : m_tree->invisibleRootItem();
@@ -636,6 +637,20 @@ void MenuEditor::move(int step)
     record();
 }
 
+bool MenuEditor::generatorEnabled(const QString &suffix) const
+{
+    const auto names=QDir(m_dir).entryList(QDir::Files|QDir::Executable);
+    for (const auto &name:names) {
+        if (!name.endsWith(suffix) && !name.endsWith(suffix+u"_proxy"_s)) continue;
+        bool disabled=false;
+        for (const auto &rule:m_scripts) {
+            if (rule.toObject().value(u"name"_s)==name) disabled=rule.toObject().value(u"disabled"_s).toBool();
+        }
+        if (!disabled) return true;
+    }
+    return false;
+}
+
 void MenuEditor::manageScripts()
 {
     QDialog dialog(this);
@@ -650,22 +665,58 @@ void MenuEditor::manageScripts()
     layout->addWidget(list);
     auto names = QDir(m_dir).entryList(QDir::Files | QDir::Executable, QDir::Name);
     names.removeAll(u"00_header"_s);
-    auto *original=new QCheckBox(i18n("Use original generators without Grub Customizer filters"));
-    bool foundProxy=false;
+    QMap<QString,QCheckBox *> sources;
+    bool allOriginals=false;
     auto add = [&](const QString &name, bool enabled) {
-        if (!originalGenerator(QDir(m_dir).absoluteFilePath(name)).isEmpty()) foundProxy=true;
+        const auto source=originalGenerator(QDir(m_dir).absoluteFilePath(name));
+        if (!source.isEmpty() && !sources.contains(source)) {
+            auto *check=new QCheckBox(i18n("Use %1 without Grub Customizer filters",QFileInfo(source).fileName()));
+            check->setToolTip(source);
+            sources.insert(source,check);
+            layout->addWidget(check);
+        }
         auto *item = new QListWidgetItem(name,list);
+        item->setData(Qt::UserRole,source);
+        item->setToolTip(source);
         item->setCheckState(enabled ? Qt::Checked : Qt::Unchecked);
     };
     for (const auto &v : std::as_const(m_scripts)) {
         const auto script = v.toObject();
         const auto name = script.value(u"name"_s).toString();
-        if (script.value(u"original"_s).toBool()) original->setChecked(true);
+        allOriginals |= script.value(u"original"_s).toBool();
         if (names.removeOne(name)) add(name,!script.value(u"disabled"_s).toBool());
     }
     for (const auto &name : std::as_const(names)) add(name,true);
-    layout->addWidget(original);
-    original->setVisible(foundProxy);
+    for (int i=0;i<list->count();++i) {
+        auto *item=list->item(i);
+        auto *check=sources.value(item->data(Qt::UserRole).toString());
+        if (!check) continue;
+        if (allOriginals) check->setChecked(true);
+        for (const auto &v:std::as_const(m_scripts)) {
+            const auto script=v.toObject();
+            if (script.value(u"name"_s)==item->text() && script.value(u"unfiltered"_s).toBool()) check->setChecked(true);
+        }
+    }
+    auto *inspect=new QPushButton(i18n("View generator source…"));
+    layout->addWidget(inspect);
+    connect(inspect,&QPushButton::clicked,&dialog,[&]{
+        auto *item=list->currentItem();
+        if (!item) return;
+        QFile file(QDir(m_dir).filePath(item->text()));
+        if (!file.open(QIODevice::ReadOnly)) {
+            QMessageBox::warning(&dialog,i18n("Cannot open file"),file.errorString());
+            return;
+        }
+        QDialog viewer(&dialog);
+        viewer.setWindowTitle(file.fileName());
+        auto *column=new QVBoxLayout(&viewer);
+        auto *text=new QPlainTextEdit(QString::fromUtf8(file.read(1024*1024)));
+        text->setReadOnly(true);
+        text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        column->addWidget(text);
+        viewer.resize(760,500);
+        viewer.exec();
+    });
     auto *group = new QCheckBox(i18n("Group entries by generator in this order"));
     group->setChecked(true);
     layout->addWidget(group);
@@ -675,7 +726,8 @@ void MenuEditor::manageScripts()
     m_scripts = {};
     for (int i = 0; i < list->count(); ++i) {
         auto *item = list->item(i);
-        m_scripts.append(QJsonObject{{u"name"_s,item->text()},{u"original"_s,foundProxy && original->isChecked()},{u"disabled"_s,item->checkState() != Qt::Checked}});
+        auto *check=sources.value(item->data(Qt::UserRole).toString());
+        m_scripts.append(QJsonObject{{u"name"_s,item->text()},{u"unfiltered"_s,check && check->isChecked()},{u"disabled"_s,item->checkState() != Qt::Checked}});
     }
     if (group->isChecked()) {
         auto items = m_tree->invisibleRootItem()->takeChildren();
@@ -695,7 +747,7 @@ void MenuEditor::displayPreview()
 {
     QString error;
     const auto text = preview(error);
-    if (error.isEmpty()) error = validate(text,u"grub-script-check"_s);
+    if (error.isEmpty()) error = validate(text,m_checker);
     QDialog dialog(this);
     dialog.resize(760,520);
     dialog.setWindowTitle(i18n("Menu preview"));

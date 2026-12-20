@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
 project(kcm-grub2)
 
-set(PROJECT_VERSION "0.8.1")
+set(PROJECT_VERSION "0.7.0")
 set(QT_MIN_VERSION "6.7.0")
 set(KF_MIN_VERSION "6.0")
 find_package(ECM ${KF_MIN_VERSION}  REQUIRED NO_MODULE)

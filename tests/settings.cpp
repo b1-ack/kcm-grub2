@@ -70,5 +70,17 @@ int main()
     if (!masked.render(masked.changes(config.values), main, local) || !local.isEmpty() || main != source.toUtf8()) return 12;
     if (config.render({{theme, QStringLiteral("foo\nbar")}}, main, local)
         || config.render({{QStringLiteral("OTHER"), QStringLiteral("x")}}, main, local)) return 13;
+    const auto uuid=QStringLiteral("ABCD-1234");
+    const auto efi=QStringLiteral("/dev/nvme0n1p1@/EFI/Microsoft/Boot/bootmgfw.efi");
+    if (proberKey(efi,uuid)!=QStringLiteral("ABCD-1234@/EFI/Microsoft/Boot/bootmgfw.efi")
+        || !proberKey(efi,QString()).isEmpty()
+        || proberKey(QStringLiteral("/dev/sda2"),uuid)!=uuid
+        || !proberKey(efi,QStringLiteral("bad;key")).isEmpty()) return 16;
+    QByteArray burg;
+    if (!burgDefaults(source.toUtf8(),{{theme,QStringLiteral("winter")}},burg)
+        || !burg.contains("GRUB_THEME=winter") || !burg.contains("UNRELATED=42")) return 14;
+    if (burgDefaults(source.toUtf8(),{{QStringLiteral("GRUB_TIMEOUT"),QStringLiteral("-2")}},burg)
+        || burgDefaults(source.toUtf8(),{{QStringLiteral("PATH"),QStringLiteral("x")}},burg)
+        || burgDefaults(source.toUtf8(),{{theme,QStringLiteral("one\ntwo")}},burg)) return 15;
     return 0;
 }
