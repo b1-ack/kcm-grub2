@@ -2,6 +2,8 @@
 #include "kcm_grub2.h"
 #include "config.h"
 #include "entry.h"
+#include "assets.h"
+#include <QBuffer>
 #include "ui_kcm_grub2.h"
 
 #include <KLocalizedString>
@@ -11,23 +13,87 @@
 #include <QFormLayout>
 #include <QImageReader>
 #include <QIntValidator>
+#include <QInputDialog>
+#include <QPushButton>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QScrollArea>
 #include <utility>
 
+static bool dedicated(const QString &key)
+{
+    static const QSet<QString> keys{
+        QStringLiteral("GRUB_BACKGROUND"),
+        QStringLiteral("GRUB_CMDLINE_LINUX"),
+        QStringLiteral("GRUB_CMDLINE_LINUX_DEFAULT"),
+        QStringLiteral("GRUB_COLOR_HIGHLIGHT"),
+        QStringLiteral("GRUB_COLOR_NORMAL"),
+        QStringLiteral("GRUB_DEFAULT"),
+        QStringLiteral("GRUB_DISABLE_LINUX_UUID"),
+        QStringLiteral("GRUB_DISABLE_OS_PROBER"),
+        QStringLiteral("GRUB_DISABLE_RECOVERY"),
+        QStringLiteral("GRUB_DISABLE_UUID"),
+        QStringLiteral("GRUB_DISTRIBUTOR"),
+        QStringLiteral("GRUB_GFXMODE"),
+        QStringLiteral("GRUB_GFXPAYLOAD_LINUX"),
+        QStringLiteral("GRUB_HIDDEN_TIMEOUT"),
+        QStringLiteral("GRUB_HIDDEN_TIMEOUT_QUIET"),
+        QStringLiteral("GRUB_INIT_TUNE"),
+        QStringLiteral("GRUB_SAVEDEFAULT"),
+        QStringLiteral("GRUB_SERIAL_COMMAND"),
+        QStringLiteral("GRUB_TERMINAL"),
+        QStringLiteral("GRUB_TERMINAL_INPUT"),
+        QStringLiteral("GRUB_TERMINAL_OUTPUT"),
+        QStringLiteral("GRUB_THEME"),
+        QStringLiteral("GRUB_TIMEOUT"),
+        QStringLiteral("GRUB_TIMEOUT_STYLE")
+    };
+    return keys.contains(key);
+}
+
+void KCMGRUB2::addVariable(const QString &key)
+{
+    if (dedicated(key) || m_advanced.contains(key) || !key.startsWith(QStringLiteral("GRUB_"))) return;
+    auto *edit = new QLineEdit;
+    edit->setClearButtonEnabled(true);
+    edit->setObjectName(key);
+    connect(edit,&QLineEdit::textEdited,this,&KCMGRUB2::markAsChanged);
+    widget()->findChild<QFormLayout *>(QStringLiteral("variableForm"))->addRow(key,edit);
+    m_advanced.insert(key,edit);
+}
+
 void KCMGRUB2::setupAdvanced()
 {
+    auto *other = new QPushButton(i18n("Open mounted system…"));
+    ui->gridLayout_8->addWidget(other,1,0);
+    connect(other,&QPushButton::clicked,this,&KCMGRUB2::openEnvironment);
     auto *page = new QWidget;
     auto *layout = new QVBoxLayout(page);
     auto *filter = new QLineEdit;
     filter->setClearButtonEnabled(true);
     filter->setPlaceholderText(i18n("Search GRUB variables"));
-    layout->addWidget(filter);
+    auto *row = new QHBoxLayout;
+    layout->addLayout(row);
+    row->addWidget(filter);
+    auto *create = new QPushButton(i18n("Add variable…"));
+    row->addWidget(create);
+    connect(create,&QPushButton::clicked,this,[this,filter]{
+        const auto key = QInputDialog::getText(widget(),i18n("Add variable…"),i18n("Variable name"),QLineEdit::Normal,QStringLiteral("GRUB_")).trimmed();
+        if (key.isEmpty()) return;
+        if (!QRegularExpression(QStringLiteral("^GRUB_[A-Z0-9_]+$")).match(key).hasMatch() || m_config.values.contains(key)
+            || m_advanced.contains(key) || dedicated(key)) {
+            KMessageBox::error(widget(),i18n("Use a new GRUB_ variable without a dedicated control."));
+            return;
+        }
+        addVariable(key);
+        filter->setText(key);
+        m_advanced.value(key)->setFocus();
+    });
     auto *area = new QScrollArea;
     area->setWidgetResizable(true);
     auto *content = new QWidget;
     auto *form = new QFormLayout(content);
+    form->setObjectName(QStringLiteral("variableForm"));
     form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     area->setWidget(content);
@@ -160,15 +226,23 @@ void KCMGRUB2::refreshTheme()
     if (!path.isEmpty()) {
         status << i18n("A theme takes precedence over the wallpaper and menu colors.");
         QFile file(path);
-        if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly)) {
+        QString error;
+        const auto pending = Assets::decode(m_assets.value(QFileInfo(path).dir().dirName()).toObject().value(QStringLiteral("files")).toObject(),error);
+        if (pending.isEmpty() && (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly))) {
             status << i18n("Cannot read the selected theme.");
         } else {
             static const QRegularExpression image(QStringLiteral(
                 R"re(^\s*desktop-image\s*:\s*["']?([^"'\r\n]+))re"), QRegularExpression::MultilineOption);
-            const auto name = image.match(QString::fromUtf8(file.read(1024 * 1024))).captured(1).trimmed();
+            const auto name = image.match(QString::fromUtf8(pending.isEmpty() ? file.read(1024 * 1024) : pending.value(QStringLiteral("theme.txt")))).captured(1).trimmed();
             const auto background = QFileInfo(file).dir().filePath(name);
-            if (!name.isEmpty() && QFileInfo(background).isFile()) {
+            if (!name.isEmpty() && (pending.isEmpty() ? QFileInfo(background).isFile() : pending.contains(name))) {
                 QImageReader reader(background);
+                QBuffer buffer;
+                if (!pending.isEmpty()) {
+                    buffer.setData(pending.value(name));
+                    buffer.open(QIODevice::ReadOnly);
+                    reader.setDevice(&buffer);
+                }
                 const auto size = reader.size();
                 if (size.isValid()) {
                     reader.setScaledSize(size.scaled(150, 86, Qt::KeepAspectRatio));

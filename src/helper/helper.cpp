@@ -38,6 +38,8 @@
 
 //Project
 #include "../common.h"
+#include "../menu.h"
+#include "../assets.h"
 #include "../config.h"
 #if HAVE_HD
 #undef slots
@@ -96,7 +98,10 @@ static ActionReply failure(const QString &message)
 static bool replaceFile(const QString &name, const QByteArray &data)
 {
     QSaveFile file(name);
-    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    if ((name == BootMenu::layoutPath(grubConfigPath()) || name == BootMenu::sourcePath(grubConfigPath()))
+        && !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)) return false;
+    return file.write(data) == data.size() && file.commit();
 }
 
 ActionReply Helper::defaults(QVariantMap args)
@@ -171,6 +176,12 @@ ActionReply Helper::load(QVariantMap args)
     ActionReply reply;
     LoadOperations operations = (LoadOperations)(args.value(QStringLiteral("operations")).toInt());
 
+    if (operations.testFlag(LayoutFiles)) {
+        QFile policy(BootMenu::layoutPath(grubConfigPath()));
+        QFile base(BootMenu::sourcePath(grubConfigPath()));
+        if (policy.open(QIODevice::ReadOnly)) reply.addData(QStringLiteral("layout"), policy.readAll());
+        if (base.open(QIODevice::ReadOnly)) reply.addData(QStringLiteral("baseMenu"), base.readAll());
+    }
     if (operations.testFlag(MenuFile)) {
         QFile file(grubMenuPath());
         bool ok = file.open(QIODevice::ReadOnly | QIODevice::Text);
@@ -294,6 +305,26 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
         return failure(previous.errorString());
     }
     previous.close();
+    const auto policyPath = BootMenu::layoutPath(grubConfigPath());
+    const auto basePath = BootMenu::sourcePath(grubConfigPath());
+    QFile policyFile(policyPath), baseFile(basePath);
+    QByteArray oldPolicy, oldBase;
+    if (policyFile.exists()) {
+        if (!policyFile.open(QIODevice::ReadOnly) || (baseFile.exists() && !baseFile.open(QIODevice::ReadOnly))) {
+            return failure(i18n("Cannot read the saved menu layout."));
+        }
+        oldPolicy = policyFile.readAll();
+        if (baseFile.isOpen()) oldBase = baseFile.readAll();
+        policyFile.close();
+        baseFile.close();
+    }
+    const bool changeMenu = args.contains(QStringLiteral("layout")) || (restore && !oldPolicy.isEmpty());
+    if (!restore && changeMenu && (BootMenu::digest(oldPolicy) != args.value(QStringLiteral("layoutRevision")).toByteArray()
+        || BootMenu::digest(previousMenu) != args.value(QStringLiteral("menuRevision")).toByteArray())) {
+        return failure(i18n("GRUB settings changed on disk. Reload before saving."));
+    }
+    const auto policy = changeMenu ? args.value(QStringLiteral("layout")).toByteArray() : oldPolicy;
+    if (!BootMenu::validLayout(policy)) return failure(i18n("Invalid saved layout"));
     const auto savedEntry = args.value(QStringLiteral("rawDefaultEntry")).toString();
     const auto language = args.value(QStringLiteral("LANGUAGE")).toByteArray();
     const auto permissions = QFile::permissions(grubMemtestPath());
@@ -302,14 +333,20 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
     if (!staging.isValid()) {
         return failure(staging.errorString());
     }
+    Assets::Transaction assets;
+    const auto assetError = assets.apply(QFileInfo(grubMenuPath()).dir().filePath(QStringLiteral("themes")), args.value(QStringLiteral("assets")).toByteArray());
+    if (!assetError.isEmpty()) return failure(i18n("Cannot update theme or font: %1", assetError));
     if (changeMain && !replaceFile(grubConfigPath(), contents)) {
         return failure(i18n("Cannot write the GRUB configuration."));
     }
+    bool policyWritten = false;
     bool overrideWritten = false;
     bool envWritten = false;
     QByteArray oldEnv;
     const auto rollback = [&](ActionReply error) {
         bool restored = true;
+        if (policyWritten) restored &= writeOverride(policyPath, oldPolicy);
+        if (!oldPolicy.isEmpty() || policyWritten) restored &= writeOverride(basePath, oldBase);
         if (changeMain) {
             restored &= replaceFile(grubConfigPath(), original);
         }
@@ -327,6 +364,10 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
         }
         return error;
     };
+    if (changeMenu) {
+        if (!writeOverride(policyPath, policy)) return rollback(failure(i18n("Cannot write the menu layout.")));
+        policyWritten = true;
+    }
     if (changeOverride) {
         if (!writeOverride(settings.overridePath, dropIn)) {
             return rollback(failure(i18n("Cannot write the GRUB configuration.")));
@@ -365,11 +406,19 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
         return rollback(failure(i18n("Cannot read the generated GRUB menu.")));
     }
     const auto menu = generated.readAll();
+    if (!policy.isEmpty() && !menu.contains(QByteArray("# kcm-grub2-layout ").append(BootMenu::digest(policy)))) {
+        return rollback(failure(i18n("The generator did not apply the menu layout. The previous menu was kept.")));
+    }
     const auto text = QString::fromUtf8(menu);
     const QRegularExpression entry(QStringLiteral("^[ \\t]*menuentry\\s+"), QRegularExpression::MultilineOption);
     const QRegularExpression kernel(QStringLiteral("^[ \\t]*linux(?:efi|16)?\\s+"), QRegularExpression::MultilineOption);
     if (!text.contains(entry) || (QString::fromUtf8(previousMenu).contains(kernel) && !text.contains(kernel))) {
         return rollback(failure(i18n("The generated menu lost its boot entries or Linux kernels. The previous menu was kept.")));
+    }
+    const auto font = changes.value(QStringLiteral("GRUB_FONT")).toString();
+    if (!font.isEmpty() && (!QFileInfo(font).isFile() || !text.contains(QStringLiteral("loadfont "))
+        || !text.contains(QFileInfo(font).fileName()))) {
+        return rollback(failure(i18n("Invalid GRUB font")));
     }
     const auto theme = changes.value(QStringLiteral("GRUB_THEME")).toString();
     const QRegularExpression themeLine(QStringLiteral("^[ \\t]*set theme=(.+)$"), QRegularExpression::MultilineOption);
@@ -391,6 +440,10 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
                 return rollback(failure(i18n("The generated menu does not contain the requested value of %1.", key)));
             }
         }
+    }
+    const auto requested = savedEntry.isEmpty() ? changes.value(QStringLiteral("GRUB_DEFAULT")).toString() : savedEntry;
+    if (!requested.isEmpty() && requested!=QStringLiteral("saved") && !BootMenu::hasEntry(BootMenu::parse(text).items,requested)) {
+        return rollback(failure(i18n("The selected entry is missing from the new menu.")));
     }
     if (!previous.open(QIODevice::ReadOnly) || previous.readAll() != previousMenu || previous.error() != QFile::NoError) {
         return rollback(failure(i18n("GRUB settings changed on disk. Reload before saving.")));
@@ -429,10 +482,8 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
                 if (probe.failed() || devices.contains("diskfilter") || devices.contains("lvm") || !text.contains(QStringLiteral("next_entry"))) {
                     return rollback(failure(i18n("GRUB may not be able to clear the next boot entry on this device.")));
                 }
-                for (const auto &part : next.split(QLatin1Char('>'))) {
-                    if (part.isEmpty() || !text.contains(part)) {
-                        return rollback(failure(i18n("The selected entry is missing from the new menu.")));
-                    }
+                if (!BootMenu::hasEntry(BootMenu::parse(text).items,next)) {
+                    return rollback(failure(i18n("The selected entry is missing from the new menu.")));
                 }
             }
         }
@@ -455,6 +506,8 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
     if (!destination.commit()) {
         return rollback(failure(i18n("Cannot write the GRUB menu.")));
     }
+    assets.commit();
+    if (changeMenu && policy.isEmpty()) QFile::remove(basePath);
     return result;
 }
 

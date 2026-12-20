@@ -1447,3 +1447,288 @@ msgstr "Файлы пакетов останутся без изменений. 
 
 msgid "The generated menu does not contain the requested value of %1."
 msgstr "В созданном меню отсутствует заданное значение %1."
+
+msgid "Custom"
+msgstr "Пользовательская"
+
+msgid "Boot entry editor"
+msgstr "Редактор загрузочной записи"
+
+msgid "Name"
+msgstr "Название"
+
+msgid "GRUB code"
+msgstr "Код GRUB"
+
+msgid "Entry type"
+msgstr "Тип записи"
+
+msgid "Filesystem UUID or (hd0,gpt1)"
+msgstr "UUID файловой системы или (hd0,gpt1)"
+
+msgid "Choose…"
+msgstr "Выбрать…"
+
+msgid "Kernel, ISO, EFI or Memtest file"
+msgstr "Файл ядра, ISO, EFI или Memtest"
+
+msgid "Kernel inside ISO"
+msgstr "Ядро внутри ISO"
+
+msgid "Initial RAM disk"
+msgstr "Начальный RAM-диск"
+
+msgid "Kernel parameters"
+msgstr "Параметры ядра"
+
+msgid "Check the name, partition, paths and boot commands."
+msgstr "Проверьте название, раздел, пути и команды загрузки."
+
+msgid "Invalid boot entry"
+msgstr "Некорректная загрузочная запись"
+
+msgid "Boot menu"
+msgstr "Меню загрузки"
+
+msgid "Generator"
+msgstr "Генератор"
+
+msgid "Add entry"
+msgstr "Добавить запись"
+
+msgid "Submenu"
+msgstr "Подменю"
+
+msgid "Edit"
+msgstr "Изменить"
+
+msgid "Rename"
+msgstr "Переименовать"
+
+msgid "Move up"
+msgstr "Вверх"
+
+msgid "Move down"
+msgstr "Вниз"
+
+msgid "Move out of submenu"
+msgstr "Вынести из подменю"
+
+msgid "Remove or restore"
+msgstr "Удалить или восстановить"
+
+msgid "Delete from trash"
+msgstr "Удалить из корзины"
+
+msgid "Undo"
+msgstr "Отменить"
+
+msgid "Redo"
+msgstr "Повторить"
+
+msgid "Set as default"
+msgstr "Загружать по умолчанию"
+
+msgid "Duplicate entry"
+msgstr "Создать копию записи"
+
+msgid "Restore generated code"
+msgstr "Восстановить сгенерированный код"
+
+msgid "Export layout…"
+msgstr "Экспортировать раскладку…"
+
+msgid "Cannot save file"
+msgstr "Не удалось сохранить файл"
+
+msgid "Import layout…"
+msgstr "Импортировать раскладку…"
+
+msgid "Invalid saved layout"
+msgstr "Некорректная раскладка меню"
+
+msgid "Find an entry or generator"
+msgstr "Поиск записи или генератора"
+
+msgid "Show trash"
+msgstr "Показать корзину"
+
+msgid "Generators…"
+msgstr "Генераторы…"
+
+msgid "Reset order"
+msgstr "Сбросить порядок"
+
+msgid "Preview and check"
+msgstr "Просмотр и проверка"
+
+msgid "Drag entries to reorder them. Right-click for more actions. Removing an entry does not uninstall its kernel."
+msgstr "Перетаскивайте записи для изменения порядка. Дополнительные действия доступны по правой кнопке мыши. Удаление записи не удаляет ядро."
+
+msgid "Discard menu customizations and restore the generator order?"
+msgstr "Сбросить изменения меню и вернуть порядок генераторов?"
+
+msgid "Create submenu"
+msgstr "Создать подменю"
+
+msgid "Drag to set execution order. Uncheck to skip a generator. The original files and permissions are preserved."
+msgstr "Перетащите генераторы для изменения порядка запуска. Снимите флажок, чтобы пропустить генератор. Исходные файлы и права доступа сохранятся."
+
+msgid "Group entries by generator in this order"
+msgstr "Сгруппировать записи по генераторам в этом порядке"
+
+msgid "Menu preview"
+msgstr "Предпросмотр меню"
+
+msgid "Syntax check passed"
+msgstr "Синтаксических ошибок не найдено"
+
+msgid "Cannot open file"
+msgstr "Не удалось открыть файл"
+
+msgid "A system update may regenerate this menu. Save a layout copy to keep your changes."
+msgstr "При обновлении системы меню может быть создано заново. Сохраните копию раскладки, чтобы не потерять изменения."
+
+msgid "After changing defaults, regenerate the menu from within the target system."
+msgstr "После изменения параметров пересоздайте меню из целевой системы."
+
+msgid "Load backup"
+msgstr "Загрузить резервную копию"
+
+msgid "No boot entries left"
+msgstr "В меню нет загрузочных записей"
+
+msgid "Replace %1 and keep the previous file in %2?"
+msgstr "Заменить %1 и сохранить предыдущую версию в %2?"
+
+msgid "Open mounted system…"
+msgstr "Открыть смонтированную систему…"
+
+msgid "System root"
+msgstr "Корень системы"
+
+msgid "Separate /boot (optional)"
+msgstr "Отдельный раздел /boot (необязательно)"
+
+msgid "Bootloader"
+msgstr "Загрузчик"
+
+msgid "Only mounted directories accessible to your account are used. BURG files are checked with grub-script-check if burg-script-check is unavailable."
+msgstr "Используются только доступные вам смонтированные каталоги. Если burg-script-check недоступен, файлы BURG проверяются с помощью grub-script-check."
+
+msgid "Edit defaults"
+msgstr "Изменить параметры"
+
+msgid "Import archive…"
+msgstr "Импорт архива…"
+
+msgid "Edit theme…"
+msgstr "Изменить тему…"
+
+msgid "Remove theme"
+msgstr "Удалить тему"
+
+msgid "Import font…"
+msgstr "Импорт шрифта…"
+
+msgid "Clear font"
+msgstr "Сбросить шрифт"
+
+msgid "Changes will be saved in %1"
+msgstr "Изменения сохранятся в %1"
+
+msgid "Invalid theme"
+msgstr "Некорректная тема"
+
+msgid "%1 bytes"
+msgstr "%1 байт"
+
+msgid "Add file"
+msgstr "Добавить файл"
+
+msgid "Relative path"
+msgstr "Относительный путь"
+
+msgid "Replace file"
+msgstr "Заменить файл"
+
+msgid "Remove file"
+msgstr "Удалить файл"
+
+msgid "Font size"
+msgstr "Размер шрифта"
+
+msgid "Invalid GRUB font"
+msgstr "Некорректный шрифт GRUB"
+
+msgid "Remove %1"
+msgstr "Удалить %1"
+
+msgid "Delete this local copy when applying changes?"
+msgstr "Удалить эту локальную копию при применении изменений?"
+
+msgid "Add variable…"
+msgstr "Добавить переменную…"
+
+msgid "Variable name"
+msgstr "Имя переменной"
+
+msgid "Use a new GRUB_ variable without a dedicated control."
+msgstr "Введите новое имя переменной GRUB_, для которой нет отдельной настройки."
+
+msgid "Cannot read the saved menu layout."
+msgstr "Не удалось прочитать сохранённую раскладку меню."
+
+msgid "Cannot update theme or font: %1"
+msgstr "Не удалось обновить тему или шрифт. Причина — %1"
+
+msgid "Cannot write the menu layout."
+msgstr "Не удалось записать раскладку меню."
+
+msgid "The generator did not apply the menu layout. The previous menu was kept."
+msgstr "Генератор не применил раскладку. Предыдущее меню сохранено."
+
+msgid "Install %1"
+msgstr "Установить %1"
+
+msgid "Restore generator order"
+msgstr "Вернуть исходный порядок генераторов"
+
+msgid "Apply the edited boot menu and generator rules"
+msgstr "Применить изменения меню и правил запуска генераторов"
+
+msgid "New entries from %1"
+msgstr "Новые записи из %1"
+
+msgid "Insert placeholder…"
+msgstr "Указать место для новых записей…"
+
+msgid "No more generators available."
+msgstr "Других доступных генераторов нет."
+
+msgid "Show placeholders"
+msgstr "Места для новых записей"
+
+msgid "Reload menu and keep edits"
+msgstr "Перечитать меню с сохранением правок"
+
+msgid "Regenerate menu…"
+msgstr "Пересоздать меню…"
+
+msgid "EFI system partition %1"
+msgstr "Системный раздел EFI %1"
+
+msgid "Partition boot sector %1"
+msgstr "Загрузочный сектор раздела %1"
+
+msgid "Master boot record of the disk containing %1"
+msgstr "Главная загрузочная запись диска с разделом %1"
+
+msgid "Install bootloader"
+msgstr "Установка загрузчика"
+
+msgid "Write GRUB to this destination? Existing boot code may be overwritten.\n%1"
+msgstr "Записать GRUB на выбранное устройство? Текущий загрузочный код может быть перезаписан.\n%1"
+
+msgid "Use original generators without Grub Customizer filters"
+msgstr "Использовать исходные генераторы без фильтров Grub Customizer"

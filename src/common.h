@@ -53,6 +53,7 @@ enum LoadOperation {
     EnvironmentFile = 0x4,
     MemtestFile = 0x8,
     Vbe = 0x10,
+    LayoutFiles = 0x40,
     Locales = 0x20
 };
 Q_DECLARE_FLAGS(LoadOperations, LoadOperation)

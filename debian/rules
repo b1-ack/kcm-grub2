@@ -21,3 +21,4 @@ override_dh_auto_configure:
 override_dh_auto_install:
 	dh_auto_install
 	install -Dm755 debian/06_kcm_grub2_colors debian/kcm-grub2/etc/grub.d/06_kcm_grub2_colors
+	install -Dm644 debian/09_kcm_grub2_menu.cfg debian/kcm-grub2/etc/default/grub.d/09_kcm_grub2_menu.cfg

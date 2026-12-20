@@ -17,6 +17,7 @@
 
 //Own
 #include "installDlg.h"
+#include <QMessageBox>
 
 //Qt
 #include <QFile>
@@ -119,6 +120,13 @@ void InstallDialog::slotAccepted()
         KMessageBox::error(this, i18nc("@info", "Sorry, you have to select a partition with a proper name!"));
         return;
     }
+    const auto partition = installAction.arguments().value(QStringLiteral("partition")).toString();
+    const bool efi = QDir(QStringLiteral("/sys/firmware/efi")).exists();
+    const auto target = efi ? i18n("EFI system partition %1",partition)
+        : ui->checkBox_partition->isChecked() ? i18n("Partition boot sector %1",partition)
+        : i18n("Master boot record of the disk containing %1",partition);
+    if (QMessageBox::warning(this,i18n("Install bootloader"),i18n("Write GRUB to this destination? Existing boot code may be overwritten.\n%1",target),
+                             QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Yes) return;
     installAction.setParentWindow(windowHandle());
 
     KAuth::ExecuteJob *installJob = installAction.execute(KAuth::Action::AuthorizeOnlyMode);

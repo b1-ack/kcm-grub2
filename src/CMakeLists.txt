@@ -8,7 +8,7 @@ if(HAVE_IMAGEMAGICK)
 endif(HAVE_IMAGEMAGICK)
 
 # Set Sources
-set(kcm_grub2_SRCS advanced.cpp common.cpp entry.cpp installDlg.cpp kcm_grub2.cpp textinputdialog.cpp)
+set(kcm_grub2_SRCS advanced.cpp environment.cpp themeeditor.cpp assets.cpp themearchive.cpp menueditor.cpp menu.cpp common.cpp entry.cpp installDlg.cpp kcm_grub2.cpp textinputdialog.cpp)
 ki18n_wrap_ui(kcm_grub2_SRCS ../ui/installDlg.ui ../ui/kcm_grub2.ui)
 list(APPEND kcm_grub2_SRCS convertDlg.cpp)
 ki18n_wrap_ui(kcm_grub2_SRCS ../ui/convertDlg.ui)
@@ -41,7 +41,12 @@ endif(HAVE_IMAGEMAGICK)
 include_directories(${kcm_grub2_INCLUDE_DIRS})
 add_library(kcm_grub2 MODULE ${kcm_grub2_SRCS})
 kcmutils_generate_desktop_file(kcm_grub2)
-target_link_libraries(kcm_grub2 ${kcm_grub2_LINK_LIBS} Qt::Core Qt::Widgets KF6::AuthCore KF6::I18n KF6::KCMUtils KF6::KIOCore KF6::KIOWidgets KF6::Solid)
+target_link_libraries(kcm_grub2 LibArchive::LibArchive ${kcm_grub2_LINK_LIBS} Qt::Core Qt::Widgets KF6::AuthCore KF6::I18n KF6::KCMUtils KF6::KIOCore KF6::KIOWidgets KF6::Solid)
 
 # Install
 install(TARGETS kcm_grub2 DESTINATION ${KDE_INSTALL_PLUGINDIR}/plasma/kcms/systemsettings_qwidgets)
+
+add_executable(kcm_grub2_generator generator.cpp menu.cpp common.cpp)
+target_link_libraries(kcm_grub2_generator PRIVATE Qt6::Core KF6::CoreAddons)
+set_target_properties(kcm_grub2_generator PROPERTIES OUTPUT_NAME 10_menu)
+install(TARGETS kcm_grub2_generator DESTINATION lib/kcm-grub2/generators)

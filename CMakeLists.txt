@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
 project(kcm-grub2)
 
-set(PROJECT_VERSION "0.7.1")
+set(PROJECT_VERSION "0.8.1")
 set(QT_MIN_VERSION "6.7.0")
 set(KF_MIN_VERSION "6.0")
 find_package(ECM ${KF_MIN_VERSION}  REQUIRED NO_MODULE)
@@ -21,6 +21,7 @@ set(CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake/modules ${CMAKE_MODULE_PATH})
 include(GRUBPaths)
 
 find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS Core Gui Widgets)
+find_package(LibArchive REQUIRED)
 
 find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS
     Auth
@@ -86,4 +87,11 @@ if(BUILD_TESTING)
     target_include_directories(settings_test PRIVATE src)
     target_link_libraries(settings_test PRIVATE KF6::CoreAddons)
     add_test(NAME settings COMMAND settings_test)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(menu_test tests/menu.cpp src/menu.cpp src/common.cpp src/assets.cpp src/themearchive.cpp)
+    target_include_directories(menu_test PRIVATE src)
+    target_link_libraries(menu_test PRIVATE KF6::CoreAddons LibArchive::LibArchive)
+    add_test(NAME menu COMMAND menu_test)
 endif()

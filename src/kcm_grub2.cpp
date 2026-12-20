@@ -46,6 +46,7 @@ using namespace KAuth;
 
 // Project
 #include "common.h"
+#include "menueditor.h"
 #include "config.h"
 #include "convertDlg.h"
 #include "entry.h"
@@ -98,18 +99,25 @@ void KCMGRUB2::load()
 {
     m_source = QString();
     m_menuTheme.clear();
+    m_missingDefault.clear();
     m_menuText.clear();
+    m_regenerate = false;
+    m_layout.clear();
+    m_rawMenu.clear();
     m_settings.clear();
     m_entries.clear();
     m_env.clear();
     m_memtest = m_memtestOn = false;
     readAll();
+    m_menuEditor->load(m_layout.isEmpty() ? m_menuText : QString::fromUtf8(m_rawMenu),
+                       m_layout, QFileInfo(grubMemtestPath()).absolutePath());
     m_config = GrubSettings::load(grubConfigPath(), m_source);
     m_settings = m_config.values;
     ui->overrides->setVisible(!m_config.errorPath.isEmpty() || !m_config.files.isEmpty());
     ui->overrides->setText(!m_config.errorPath.isEmpty()
         ? i18n("Cannot safely merge %1. Saving is disabled.", m_config.errorPath)
         : i18n("Additional settings from %1", m_config.files.join(QStringLiteral(", "))));
+    for (const auto &key : m_settings.keys()) addVariable(key);
     for (auto it = m_advanced.cbegin(); it != m_advanced.cend(); ++it) {
         const auto value = unquoteWord(m_settings.value(it.key()));
         if (auto *combo = qobject_cast<QComboBox *>(it.value())) {
@@ -127,85 +135,7 @@ void KCMGRUB2::load()
         grubDefault = (m_env.value(QStringLiteral("saved_entry")).isEmpty() ? QString(QLatin1Char('0')) : m_env.value(QStringLiteral("saved_entry")));
     }
 
-    ui->nextEntry->clear();
-    ui->nextEntry->addItem(i18n("Use the default entry"), QStringLiteral(""));
-    const auto next = m_env.value(QStringLiteral("next_entry"));
-    for (const auto &entry : std::as_const(m_entries)) {
-        if (entry.type() == Entry::Menuentry) {
-            ui->nextEntry->addItem(entry.fullTitle(), entry.fullId());
-        }
-    }
-    if (!next.isEmpty() && ui->nextEntry->findData(next) < 0) {
-        ui->nextEntry->addItem(next, next);
-    }
-    ui->nextEntry->setCurrentIndex(qMax(0, ui->nextEntry->findData(next)));
-    ui->nextEntry->setEnabled(!m_entries.isEmpty() || !next.isEmpty());
-    ui->combobox_default->clear();
-    if (!m_entries.isEmpty()) {
-        int maxLen = 0, maxLvl = 0;
-        QStandardItemModel *model = new QStandardItemModel(ui->combobox_default);
-        QTreeView *view = qobject_cast<QTreeView *>(ui->combobox_default->view());
-        QList<QStandardItem *> ancestors;
-        ancestors.append(model->invisibleRootItem());
-        for (int i = 0; i < m_entries.size(); i++) {
-            const Entry &entry = m_entries.at(i);
-            const QString &prettyTitle = entry.prettyTitle();
-            if (prettyTitle.length() > maxLen) {
-                maxLen = prettyTitle.length();
-            }
-            if (entry.level() > maxLvl) {
-                maxLvl = entry.level();
-            }
-            QStandardItem *item = new QStandardItem(prettyTitle);
-            if (entry.type() == Entry::Menuentry) {
-                item->setData(entry.fullId());
-            }
-            item->setSelectable(entry.type() == Entry::Menuentry);
-            ancestors.last()->appendRow(item);
-            if (i + 1 < m_entries.size()) {
-                int n = m_entries.at(i + 1).level() - entry.level();
-                if (n == 1) {
-                    ancestors.append(item);
-                } else if (n < 0) {
-                    for (int j = 0; j > n; j--) {
-                        ancestors.removeLast();
-                    }
-                }
-            }
-        }
-        view->setModel(model);
-        view->expandAll();
-        ui->combobox_default->setModel(model);
-        ui->combobox_default->setMinimumContentsLength(qMin(36, maxLen + maxLvl * 3));
-
-        int entryIndex = -1;
-        for (int i = 0; i < m_entries.size(); i++) {
-            const auto &candidate = m_entries.at(i);
-            if (candidate.type() == Entry::Menuentry && (candidate.fullNumTitle() == grubDefault
-                || candidate.fullTitle() == grubDefault || candidate.fullId() == grubDefault)) {
-                entryIndex = i;
-                break;
-            }
-        }
-        if (entryIndex != -1) {
-            const Entry &entry = m_entries.at(entryIndex);
-            if (entry.level() == 0) {
-                ui->combobox_default->setCurrentIndex(entry.title().num);
-            } else {
-                QStandardItem *item = model->item(entry.ancestors().at(0).num);
-                for (int i = 1; i < entry.level(); i++) {
-                    item = item->child(entry.ancestors().at(i).num);
-                }
-                ui->combobox_default->setRootModelIndex(model->indexFromItem(item));
-                ui->combobox_default->setCurrentIndex(entry.title().num);
-                ui->combobox_default->setRootModelIndex(model->indexFromItem(model->invisibleRootItem()));
-            }
-        } else {
-            ui->combobox_default->setCurrentIndex(-1);
-        }
-    }
-    ui->checkBox_savedefault->setEnabled(!m_entries.isEmpty());
-    ui->pushbutton_remove->setEnabled(!m_entries.isEmpty());
+    refreshChoices(grubDefault, m_env.value(QStringLiteral("next_entry")));
     ui->checkBox_savedefault->setChecked(unquoteWord(m_settings.value(QStringLiteral("GRUB_SAVEDEFAULT"))).compare(QLatin1String("true")) == 0);
 
     QString style = unquoteWord(m_settings.value(QStringLiteral("GRUB_TIMEOUT_STYLE")));
@@ -286,6 +216,7 @@ void KCMGRUB2::load()
     QString grubBackground = unquoteWord(m_settings.value(QStringLiteral("GRUB_BACKGROUND")));
     ui->kurlrequester_background->setText(grubBackground);
     ui->pushbutton_preview->setEnabled(!grubBackground.isEmpty());
+    m_assets = {};
     loadThemes();
 
     ui->lineedit_cmdlineDefault->setText(unquoteWord(m_settings.value(QStringLiteral("GRUB_CMDLINE_LINUX_DEFAULT"))));
@@ -308,6 +239,88 @@ void KCMGRUB2::load()
     m_dirtyBits.fill(0);
     setNeedsSave(false);
 }
+void KCMGRUB2::refreshChoices(const QString &grubDefault, const QString &next)
+{
+    ui->nextEntry->clear();
+    ui->nextEntry->addItem(i18n("Use the default entry"), QStringLiteral(""));
+    for (const auto &entry : std::as_const(m_entries)) {
+        if (entry.type() == Entry::Menuentry) {
+            ui->nextEntry->addItem(entry.fullTitle(), entry.fullId());
+        }
+    }
+    if (!next.isEmpty() && ui->nextEntry->findData(next) < 0) {
+        ui->nextEntry->addItem(next, next);
+    }
+    ui->nextEntry->setCurrentIndex(qMax(0, ui->nextEntry->findData(next)));
+    ui->nextEntry->setEnabled(!m_entries.isEmpty() || !next.isEmpty());
+    ui->combobox_default->clear();
+    if (!m_entries.isEmpty()) {
+        int maxLen = 0, maxLvl = 0;
+        QStandardItemModel *model = new QStandardItemModel(ui->combobox_default);
+        QTreeView *view = qobject_cast<QTreeView *>(ui->combobox_default->view());
+        QList<QStandardItem *> ancestors;
+        ancestors.append(model->invisibleRootItem());
+        for (int i = 0; i < m_entries.size(); i++) {
+            const Entry &entry = m_entries.at(i);
+            const QString &prettyTitle = entry.prettyTitle();
+            if (prettyTitle.length() > maxLen) {
+                maxLen = prettyTitle.length();
+            }
+            if (entry.level() > maxLvl) {
+                maxLvl = entry.level();
+            }
+            QStandardItem *item = new QStandardItem(prettyTitle);
+            if (entry.type() == Entry::Menuentry) {
+                item->setData(entry.fullId());
+            }
+            item->setSelectable(entry.type() == Entry::Menuentry);
+            ancestors.last()->appendRow(item);
+            if (i + 1 < m_entries.size()) {
+                int n = m_entries.at(i + 1).level() - entry.level();
+                if (n == 1) {
+                    ancestors.append(item);
+                } else if (n < 0) {
+                    for (int j = 0; j > n; j--) {
+                        ancestors.removeLast();
+                    }
+                }
+            }
+        }
+        view->setModel(model);
+        view->expandAll();
+        ui->combobox_default->setModel(model);
+        ui->combobox_default->setMinimumContentsLength(qMin(36, maxLen + maxLvl * 3));
+
+        int entryIndex = -1;
+        for (int i = 0; i < m_entries.size(); i++) {
+            const auto &candidate = m_entries.at(i);
+            if (candidate.type() == Entry::Menuentry && (candidate.fullNumTitle() == grubDefault
+                || candidate.fullTitle() == grubDefault || candidate.fullId() == grubDefault)) {
+                entryIndex = i;
+                break;
+            }
+        }
+        if (entryIndex != -1) {
+            const Entry &entry = m_entries.at(entryIndex);
+            if (entry.level() == 0) {
+                ui->combobox_default->setCurrentIndex(entry.title().num);
+            } else {
+                QStandardItem *item = model->item(entry.ancestors().at(0).num);
+                for (int i = 1; i < entry.level(); i++) {
+                    item = item->child(entry.ancestors().at(i).num);
+                }
+                ui->combobox_default->setRootModelIndex(model->indexFromItem(item));
+                ui->combobox_default->setCurrentIndex(entry.title().num);
+                ui->combobox_default->setRootModelIndex(model->indexFromItem(model->invisibleRootItem()));
+            }
+        } else {
+            ui->combobox_default->setCurrentIndex(-1);
+        }
+    }
+    ui->checkBox_savedefault->setEnabled(!m_entries.isEmpty());
+    ui->pushbutton_remove->setEnabled(!m_entries.isEmpty());
+}
+
 void KCMGRUB2::save()
 {
     QString grubDefault;
@@ -510,11 +523,27 @@ void KCMGRUB2::save()
     }
     const auto next = ui->nextEntry->currentData().toString();
     const bool changeNext = next != m_env.value(QStringLiteral("next_entry"));
-    if (changes.isEmpty() && !changeNext && grubDefault.isEmpty() && !m_dirtyBits.testBit(memtestDirty)) {
+    const auto policy = m_menuEditor->policy();
+    const bool menuChanged = policy != m_layout;
+    if (menuChanged && !policy.isEmpty()) {
+        QString error;
+        const auto text = m_menuEditor->preview(error);
+        if (error.isEmpty()) error = BootMenu::validate(text, QStringLiteral("grub-script-check"));
+        if (!error.isEmpty()) {
+            KMessageBox::detailedError(widget(), i18n("Invalid boot entry"), error);
+            return;
+        }
+    }
+    if (!m_regenerate && changes.isEmpty() && m_assets.isEmpty() && !menuChanged && !changeNext && grubDefault.isEmpty() && !m_dirtyBits.testBit(memtestDirty)) {
         setNeedsSave(false);
         return;
     }
     QStringList details;
+    if (m_regenerate) details << i18n("Regenerate menu…");
+    for (const auto &key : m_assets.keys()) details << (m_assets.value(key).toObject().value(QStringLiteral("remove")).toBool() ? i18n("Remove %1", key) : i18n("Install %1", key));
+    if (menuChanged) {
+        details << (policy.isEmpty() ? i18n("Restore generator order") : i18n("Apply the edited boot menu and generator rules"));
+    }
     for (auto it = changes.begin(); it != changes.end(); ++it) {
         const auto target = m_config.origins.value(it.key()).endsWith(QLatin1String(".cfg")) ? m_config.overridePath : grubConfigPath();
         details << QStringLiteral("%1  •  %2 = %3").arg(QFileInfo(target).fileName(), it.key(), it.value().isNull() ? i18n("Clear value") : it.value().toString());
@@ -541,6 +570,12 @@ void KCMGRUB2::save()
         return;
     }
     Action saveAction(QStringLiteral("org.kde.kcontrol.kcmgrub2.save"));
+    if (menuChanged) {
+        saveAction.addArgument(QStringLiteral("layout"), policy);
+        saveAction.addArgument(QStringLiteral("layoutRevision"), BootMenu::digest(m_layout));
+        saveAction.addArgument(QStringLiteral("menuRevision"), BootMenu::digest(m_menuText.toUtf8()));
+    }
+    if (!m_assets.isEmpty()) saveAction.addArgument(QStringLiteral("assets"), QJsonDocument(m_assets).toJson(QJsonDocument::Compact));
     saveAction.setHelperId(QStringLiteral("org.kde.kcontrol.kcmgrub2"));
     saveAction.addArgument(QStringLiteral("changes"), QJsonDocument(changes).toJson(QJsonDocument::Compact));
     saveAction.addArgument(QStringLiteral("revision"), m_config.revision);
@@ -929,6 +964,7 @@ void KCMGRUB2::setupObjects()
     ui->timeoutStyle->addItem(i18n("Hidden") + QStringLiteral(" (hidden)"), QStringLiteral("hidden"));
     ui->timeoutStyle->addItem(i18n("Countdown") + QStringLiteral(" (countdown)"), QStringLiteral("countdown"));
     setupAdvanced();
+    setupThemeTools();
     setupDiagnostics();
     // Keep every control reachable in compact System Settings windows.
     for (int i = 0; i < 3; ++i) {
@@ -941,6 +977,8 @@ void KCMGRUB2::setupObjects()
         area->setWidget(page);
         ui->tabwidget->insertTab(i, area, title);
     }
+    m_menuEditor = new MenuEditor;
+    ui->tabwidget->insertTab(1, m_menuEditor, i18n("Boot menu"));
     ui->tabwidget->setCurrentIndex(0);
     m_resolutionsEmpty = true;
     m_resolutionsForceRead = false;
@@ -1042,6 +1080,72 @@ void KCMGRUB2::setupObjects()
 }
 void KCMGRUB2::setupConnections()
 {
+    connect(m_menuEditor, &MenuEditor::regenerateRequested, this, [this] {
+        m_regenerate = true;
+        markAsChanged();
+        save();
+        m_regenerate = false;
+    });
+    connect(m_menuEditor, &MenuEditor::reloadRequested, this, [this] {
+        QByteArray menu, layout, source;
+        const auto path = BootMenu::layoutPath(grubConfigPath());
+        if (!readFile(grubMenuPath(),menu) || (QFileInfo::exists(path)
+            && (!readFile(path,layout) || !readFile(BootMenu::sourcePath(grubConfigPath()),source)))) {
+            Action action(QStringLiteral("org.kde.kcontrol.kcmgrub2.load"));
+            action.setHelperId(QStringLiteral("org.kde.kcontrol.kcmgrub2"));
+            action.addArgument(QStringLiteral("operations"), int(MenuFile|LayoutFiles));
+            action.setParentWindow(widget()->window()->windowHandle());
+            auto *job=action.execute();
+            if (!job->exec()) {
+                KMessageBox::error(widget(),job->errorText());
+                return;
+            }
+            menu=job->data().value(QStringLiteral("menuContents")).toByteArray();
+            layout=job->data().value(QStringLiteral("layout")).toByteArray();
+            source=job->data().value(QStringLiteral("baseMenu")).toByteArray();
+        }
+        if (layout!=m_layout || menu.isEmpty() || !m_menuEditor->rebase(QString::fromUtf8(layout.isEmpty()?menu:source))) {
+            KMessageBox::error(widget(),i18n("GRUB settings changed on disk. Reload before saving."));
+            return;
+        }
+        m_menuText=QString::fromUtf8(menu);
+        m_rawMenu=source;
+        m_refreshDiagnostics();
+    });
+    connect(m_menuEditor, &MenuEditor::edited, this, [this] {
+        QString error;
+        const auto text = m_menuEditor->preview(error);
+        if (error.isEmpty()) {
+            const auto previous = ui->combobox_default->currentData(Qt::UserRole+1).toString();
+            const auto next = ui->nextEntry->currentData().toString();
+            readEntryTree(text);
+            const auto relocated = [this](const QString &path) {
+                if (path.isEmpty()) return QString();
+                const auto id = path.section(QLatin1Char('>'),-1);
+                QString match;
+                int matches=0;
+                for (const auto &entry : std::as_const(m_entries)) {
+                    if (entry.type()!=Entry::Menuentry) continue;
+                    if (entry.fullId()==path) return path;
+                    if (entry.title().id==id || (entry.title().id.isEmpty() && entry.prettyTitle()==id)) {
+                        match=entry.fullId();
+                        ++matches;
+                    }
+                }
+                return matches==1 ? match : QString();
+            };
+            const auto selected=relocated(previous.isEmpty()?m_missingDefault:previous);
+            m_missingDefault = selected.isEmpty() && !previous.isEmpty() ? previous : selected.isEmpty()?m_missingDefault:QString();
+            refreshChoices(selected,relocated(next));
+            if (previous!=selected) m_dirtyBits.setBit(grubDefaultDirty);
+        }
+        markAsChanged();
+    });
+    connect(m_menuEditor, &MenuEditor::chooseDefault, this, [this](const QString &id) {
+        refreshChoices(id,ui->nextEntry->currentData().toString());
+        m_dirtyBits.setBit(grubDefaultDirty);
+        markAsChanged();
+    });
     connect(ui->nextEntry, &QComboBox::activated, this, &KCMGRUB2::markAsChanged);
     connect(ui->combobox_default, &QComboBox::activated, this, [this] {
         m_dirtyBits.setBit(grubDefaultDirty);
@@ -1134,6 +1238,10 @@ void KCMGRUB2::readAll()
 {
     QByteArray fileContents;
     LoadOperations operations = NoOperation;
+    const auto layoutFile = BootMenu::layoutPath(grubConfigPath());
+    if (QFile::exists(layoutFile) && (!readFile(layoutFile,m_layout) || !readFile(BootMenu::sourcePath(grubConfigPath()),m_rawMenu))) {
+        operations |= LayoutFiles;
+    }
 
     if (readFile(grubMenuPath(), fileContents)) {
         parseEntries(QString::fromUtf8(fileContents.constData()));
@@ -1184,6 +1292,10 @@ void KCMGRUB2::readAll()
             return;
         }
 
+        if (operations.testFlag(LayoutFiles)) {
+            m_layout = loadJob->data().value(QStringLiteral("layout")).toByteArray();
+            m_rawMenu = loadJob->data().value(QStringLiteral("baseMenu")).toByteArray();
+        }
         if (operations.testFlag(MenuFile)) {
             if (loadJob->data().value(QStringLiteral("menuSuccess")).toBool()) {
                 parseEntries(QString::fromUtf8(loadJob->data().value(QStringLiteral("menuContents")).toByteArray().constData()));
@@ -1290,127 +1402,42 @@ void KCMGRUB2::showResolutions()
     }
 }
 
-QString KCMGRUB2::parseTitle(const QString &line)
-{
-    QChar ch;
-    QString entry, lineStr = line;
-    QTextStream stream(&lineStr, QIODevice::ReadOnly | QIODevice::Text);
-
-    stream.skipWhiteSpace();
-    if (stream.atEnd()) {
-        return QString();
-    }
-
-    stream >> ch;
-    entry += ch;
-    if (ch == QLatin1Char('\'')) {
-        do {
-            if (stream.atEnd()) {
-                return QString();
-            }
-            stream >> ch;
-            entry += ch;
-        } while (ch != QLatin1Char('\''));
-    } else if (ch == QLatin1Char('"')) {
-        do {
-            if (stream.atEnd()) {
-                return QString();
-            }
-            stream >> ch;
-            entry += ch;
-        } while (ch != QLatin1Char('"') || entry.at(entry.size() - 2) == QLatin1Char('\\'));
-    } else {
-        do {
-            if (stream.atEnd()) {
-                return QString();
-            }
-            stream >> ch;
-            entry += ch;
-        } while (!ch.isSpace() || entry.at(entry.size() - 2) == QLatin1Char('\\'));
-        entry.chop(1); // remove trailing space
-    }
-    return entry;
-}
 void KCMGRUB2::parseEntries(const QString &config)
 {
     m_menuText = config;
     const QRegularExpression theme(QStringLiteral("^[ \t]*set theme=(.+)$"), QRegularExpression::MultilineOption);
     m_menuTheme = theme.match(config).captured(1).trimmed();
-    bool inEntry = false;
-    int menuLvl = 0;
-    QList<int> levelCount;
-    levelCount.append(0);
-    QList<Entry::Title> submenus;
-    QString word, configStr = config;
-    QTextStream stream(&configStr, QIODevice::ReadOnly | QIODevice::Text);
+    readEntryTree(config);
+}
 
-    static const QRegularExpression idPattern(QStringLiteral(
-        "(?:\\$menuentry_id_option|--id(?:=|\\s+))\\s*['\"]?([^'\"\\s]+)"));
+void KCMGRUB2::readEntryTree(const QString &config)
+{
+    const auto doc = BootMenu::parse(config);
     m_entries.clear();
-    while (!stream.atEnd()) {
-        // Read the first word of the line
-        stream >> word;
-        if (stream.atEnd()) {
-            return;
-        }
-        // If the first word is known, process the rest of the line
-        if (word == QLatin1String("menuentry")) {
-            if (inEntry) {
-                qCritical() << "Malformed configuration file! Aborting entries' parsing.";
-                qDebug() << "A 'menuentry' directive was detected inside the scope of a menuentry.";
-                m_entries.clear();
-                return;
-            }
-            const auto line = stream.readLine();
-            Entry entry(parseTitle(line), levelCount.at(menuLvl), Entry::Menuentry, menuLvl);
-            entry.setId(idPattern.match(line).captured(1));
-            if (menuLvl > 0) {
-                entry.setAncestors(submenus);
-            }
-            m_entries.append(entry);
-            levelCount[menuLvl]++;
-            inEntry = true;
-            continue;
-        } else if (word == QLatin1String("submenu")) {
-            if (inEntry) {
-                qCritical() << "Malformed configuration file! Aborting entries' parsing.";
-                qDebug() << "A 'submenu' directive was detected inside the scope of a menuentry.";
-                m_entries.clear();
-                return;
-            }
-            const auto line = stream.readLine();
-            Entry entry(parseTitle(line), levelCount.at(menuLvl), Entry::Submenu, menuLvl);
-            entry.setId(idPattern.match(line).captured(1));
-            if (menuLvl > 0) {
-                entry.setAncestors(submenus);
-            }
-            m_entries.append(entry);
-            submenus.append(entry.title());
-            levelCount[menuLvl]++;
-            levelCount.append(0);
-            menuLvl++;
-            continue;
-        } else if (word == QLatin1String("linux") || word == QLatin1String("linuxefi") || word == QLatin1String("linux16")) {
-            if (!inEntry) {
-                qCritical() << "Malformed configuration file! Aborting entries' parsing.";
-                qDebug() << "A 'linux' directive was detected outside the scope of a menuentry.";
-                m_entries.clear();
-                return;
-            }
-            stream >> word;
-            m_entries.last().setKernel(word);
-        } else if (word == QLatin1String("}")) {
-            if (inEntry) {
-                inEntry = false;
-            } else if (menuLvl > 0) {
-                submenus.removeLast();
-                levelCount.removeLast();
-                menuLvl--;
-            }
-        }
-        // Drop the rest of the line
-        stream.readLine();
+    if (!doc.error.isEmpty()) {
+        qWarning() << doc.error;
+        return;
     }
+    const QRegularExpression kernel(QStringLiteral("^[ \\t]*linux(?:efi|16)?\\s+(\\S+)"), QRegularExpression::MultilineOption);
+    QList<Entry::Title> parents;
+    std::function<void(const QJsonArray &)> visit = [&](const QJsonArray &items) {
+        int index = 0;
+        for (const auto &value : items) {
+            const auto node = value.toObject();
+            const bool folder = node.contains(QStringLiteral("children"));
+            Entry entry(node.value(QStringLiteral("token")).toString(), index++, folder ? Entry::Submenu : Entry::Menuentry, parents.size());
+            entry.setId(node.value(QStringLiteral("id")).toString());
+            entry.setAncestors(parents);
+            entry.setKernel(kernel.match(BootMenu::code(node)).captured(1));
+            m_entries.append(entry);
+            if (folder) {
+                parents.append(entry.title());
+                visit(node.value(QStringLiteral("children")).toArray());
+                parents.removeLast();
+            }
+        }
+    };
+    visit(doc.items);
 }
 void KCMGRUB2::parseSettings(const QString &config)
 {

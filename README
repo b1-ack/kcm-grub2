@@ -43,3 +43,66 @@ is a separate action from saving settings.
 See INSTALL for build instructions. Run tests/integration.sh from the
 project root to exercise the plugin and helper using temporary paths,
 a simulated generator, grub-script-check and a temporary grubenv.
+
+Boot menu editor
+----------------
+
+The Boot menu tab supports nesting, drag and drop, moving entries out of
+submenus, renaming, duplicating, multi-selection, trash, undo and redo.
+Right-click to choose a default, restore generated commands, import/export
+a layout, refresh the loaded menu while retaining edits or regenerate it.
+Use placeholders to choose where new top-level entries from a generator
+appear. A placeholder is never written as a boot entry.
+
+The Linux, Linux ISO, Memtest and chainloader templates generate GRUB
+commands. The ISO defaults assume a live image using Casper. Verify paths
+inside the ISO, kernel arguments and filesystem UUIDs before applying.
+Use GRUB code to supply commands for another image. Treat imported layouts
+and boot commands as trusted code. Syntax checks do not verify the existence
+or suitability of the referenced kernels, devices and initial RAM disks.
+
+The Debian package installs /etc/default/grub.d/09_kcm_grub2_menu.cfg.
+With an active layout, Debian grub-mkconfig runs the installed 10_menu
+generator. It runs the enabled distribution scripts, matches entries by
+id or by generator and title, then applies the saved changes. An explicit
+code edit pins the commands, including any versioned kernel filenames.
+Restore generated code to resume tracking the distribution's commands.
+Simple Grub Customizer proxy scripts are used by default. The Generators
+dialog can use the underlying executable once instead of multiple wrappers.
+This affects the next generation. The preview starts from the last loaded
+output so newly discovered entries only appear after regeneration.
+
+The layout and last unmodified generator output are stored separately
+in /etc/default/grub.kcm-menu.json and /etc/default/grub.kcm-source.
+Reset order clears the layout on Apply. Existing distribution and Grub
+Customizer scripts remain in place. Unsupported GRUB constructs such as
+several entries inside one shared conditional may prevent editing.
+Layouts are specific to the generator names and ids in the target system.
+
+Theme archives and offline systems
+----------------------------------
+
+Appearance can import ZIP or TAR archives with one theme.txt, edit text,
+preview images and replace resources. Imports are limited to 2048 regular
+files and 24 MiB of uncompressed data. Links and unsafe paths are rejected.
+Package themes are copied into managed directories under /boot/grub/themes.
+Only local copies marked by this module can be deleted. Font imports accept
+PF2 or use grub-mkfont for TrueType/OpenType files. Use trusted themes and
+fonts. GRUB theme rendering is separate from the menu syntax check.
+
+Open mounted system works with directories accessible to the current user,
+including a separate boot volume. It supports grub, grub2 and burg paths.
+It never mounts volumes, runs target system scripts or enters a chroot.
+Saving writes the selected file and keeps a .kcm-backup alongside it.
+Offline menu edits can be overwritten by a target system update. Export
+the layout before leaving the editor. BURG uses burg-script-check if
+installed, otherwise only GRUB-compatible syntax is checked.
+
+Testing
+-------
+
+Run KCM_TEST_BOOT=1 tests/integration.sh to include a proxy fixture and
+two isolated QEMU boots. These tests need grub-mkstandalone, grub-mkimage,
+the x86_64-efi and i386-pc modules, OVMF, genisoimage and qemu-system-x86.
+Both select a nested entry using its id and check its serial output.
+They use temporary files and do not boot a real operating system.

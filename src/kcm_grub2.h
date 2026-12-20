@@ -25,6 +25,7 @@
 
 // Project
 class Entry;
+class MenuEditor;
 
 // Ui
 namespace Ui
@@ -91,7 +92,12 @@ private:
     void sortResolutions();
     void showResolutions();
 
-    QString parseTitle(const QString &line);
+    MenuEditor *m_menuEditor;
+    QByteArray m_layout;
+    QByteArray m_rawMenu;
+    bool m_regenerate = false;
+    void refreshChoices(const QString &grubDefault, const QString &next);
+    void readEntryTree(const QString &config);
     void parseEntries(const QString &config);
     void parseSettings(const QString &config);
     void parseEnv(const QString &config);
@@ -126,10 +132,17 @@ private:
     QBitArray m_dirtyBits;
 
     void setupAdvanced();
+    void openEnvironment();
+    void addVariable(const QString &key);
     void setupDiagnostics();
     std::function<void()> m_refreshDiagnostics;
     QString m_menuText;
     void loadThemes();
+    void setupThemeTools();
+    void editTheme(bool importing);
+    void manageFont();
+    void removeAsset(bool font);
+    QJsonObject m_assets;
     void refreshTheme();
     void showTimer(const QString &style, int seconds);
     void updateTimerControls();
@@ -137,6 +150,7 @@ private:
     QString m_previousStyle;
     int m_previousTimeout = 5;
     QString m_menuTheme;
+    QString m_missingDefault;
     GrubSettings m_config;
     QHash<QString, QWidget *> m_advanced;
     QString m_source;
