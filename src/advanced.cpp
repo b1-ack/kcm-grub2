@@ -18,6 +18,9 @@
 #include <QImageReader>
 #include <QIntValidator>
 #include <QInputDialog>
+#include <QDialogButtonBox>
+#include <QStackedWidget>
+#include <QShortcut>
 #include <QPushButton>
 #include <QPlainTextEdit>
 #include <QScrollArea>
@@ -340,14 +343,40 @@ void KCMGRUB2::setupFragments()
     bar->addWidget(rename);
     bar->addWidget(create);
     bar->addWidget(remove);
-    layout->addLayout(bar);
+    auto *toolbar = new QStackedWidget;
+    toolbar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    auto *actions = new QWidget;
+    bar->setContentsMargins(0, 0, 0, 0);
+    actions->setLayout(bar);
+    toolbar->addWidget(actions);
+
+    auto *naming = new QWidget;
+    auto *row = new QHBoxLayout(naming);
+    row->setContentsMargins(0, 0, 0, 0);
+    auto *input = new QLineEdit;
+    input->setObjectName(QStringLiteral("fragmentName"));
+    input->setPlaceholderText(i18n("File name"));
+    input->setAccessibleName(input->placeholderText());
+    input->setClearButtonEnabled(true);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto *confirm = buttons->addButton(i18n("Create"), QDialogButtonBox::AcceptRole);
+    confirm->setIcon(QIcon::fromTheme(QStringLiteral("dialog-ok-apply")));
+    confirm->setObjectName(QStringLiteral("confirmFragmentName"));
+    row->addWidget(input, 1);
+    row->addWidget(buttons);
+    toolbar->addWidget(naming);
+    layout->addWidget(toolbar);
+    auto *error = new QLabel(i18n("Invalid, reserved or duplicate file name."));
+    error->setWordWrap(true);
+    error->hide();
+    layout->addWidget(error);
     auto *editor = new QPlainTextEdit;
     editor->setObjectName(QStringLiteral("fragmentEditor"));
     remove->setObjectName(QStringLiteral("removeFragment"));
     create->setObjectName(QStringLiteral("createFragment"));
     editor->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     editor->setLineWrapMode(QPlainTextEdit::NoWrap);
-    layout->addWidget(editor);
+    layout->addWidget(editor, 1);
     auto *status = new QLabel;
     status->setWordWrap(true);
     layout->addWidget(status);
@@ -366,7 +395,21 @@ void KCMGRUB2::setupFragments()
         status->setText(name.isEmpty() ? i18n("No configuration files.") : writable ? QString() : i18n("This file is read-only."));
     };
     connect(files, &QComboBox::currentIndexChanged, this, display);
-    m_resetFragments = [this, files, create, display] {
+    const auto finishNaming = [toolbar, actions, editor, error, status] {
+        toolbar->setCurrentWidget(actions);
+        error->hide();
+        status->show();
+        editor->setEnabled(true);
+    };
+    connect(buttons, &QDialogButtonBox::rejected, this, [finishNaming, files] {
+        finishNaming();
+        files->setFocus();
+    });
+    auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), naming);
+    escape->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(escape, &QShortcut::activated, buttons, &QDialogButtonBox::rejected);
+    m_resetFragments = [this, files, create, display, finishNaming] {
+        finishNaming();
         m_fragmentEdits = {};
         m_fragmentRenames = {};
         const QSignalBlocker blocked(files);
@@ -383,17 +426,36 @@ void KCMGRUB2::setupFragments()
         files->setItemText(files->currentIndex(), name + (m_fragmentEdits.contains(name) ? QStringLiteral(" *") : QString()));
         markAsChanged();
     });
-    const auto chooseName = [this, files, editor](bool renaming) {
-        const auto old = renaming ? files->currentData().toString() : QString();
-        auto name = QInputDialog::getText(widget(), renaming ? i18n("Rename") : i18n("New file…"),
-                                          i18n("File name (e.g. 90-local.cfg)"), QLineEdit::Normal, old).trimmed();
-        if (name.isEmpty()) return;
+    const auto beginNaming = [=](bool renaming) {
+        toolbar->setCurrentWidget(naming);
+        editor->setEnabled(false);
+        status->hide();
+        input->setProperty("originalName", renaming ? files->currentData().toString() : QString());
+        confirm->setText(renaming ? i18n("Rename") : i18n("Create"));
+        input->setText(renaming ? files->currentData().toString() : QStringLiteral("90-local.cfg"));
+        input->setFocus();
+        input->setSelection(0, input->text().size() - 4);
+    };
+    connect(create, &QPushButton::clicked, this, [beginNaming] { beginNaming(false); });
+    connect(rename, &QPushButton::clicked, this, [beginNaming] { beginNaming(true); });
+    connect(input, &QLineEdit::textChanged, error, &QWidget::hide);
+    connect(input, &QLineEdit::returnPressed, confirm, &QPushButton::click);
+    connect(buttons, &QDialogButtonBox::accepted, this, [this, input, files, editor, error, finishNaming] {
+        const auto old = input->property("originalName").toString();
+        const bool renaming = !old.isEmpty();
+        auto name = input->text().trimmed();
         if (!name.endsWith(QLatin1String(".cfg"))) name += QStringLiteral(".cfg");
-        if (name == old) return;
-        if (!GrubSettings::editableFragment(name) || files->findData(name) >= 0) {
-            KMessageBox::error(widget(), i18n("Invalid, reserved or duplicate file name."));
+        if (name == old) {
+            finishNaming();
+            editor->setFocus();
             return;
         }
+        if (!GrubSettings::editableFragment(name) || files->findData(name) >= 0) {
+            error->show();
+            input->setFocus();
+            return;
+        }
+        finishNaming();
         if (renaming) {
             const auto source = m_fragmentRenames.take(old).toString(old);
             const auto text = m_fragmentEdits.contains(old) ? m_fragmentEdits.take(old) : m_config.fragments.value(old);
@@ -411,9 +473,7 @@ void KCMGRUB2::setupFragments()
         }
         editor->setFocus();
         markAsChanged();
-    };
-    connect(create, &QPushButton::clicked, this, [chooseName] { chooseName(false); });
-    connect(rename, &QPushButton::clicked, this, [chooseName] { chooseName(true); });
+    });
     connect(remove, &QPushButton::clicked, this, [this, files] {
         const auto name = files->currentData().toString();
         m_fragmentRenames.remove(name);

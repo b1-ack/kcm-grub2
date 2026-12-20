@@ -18,7 +18,8 @@ echo 'desktop-image: "background.png"' >themes/poly/theme.txt
 cp "$OLDPWD/logo.png" themes/poly/background.png
 printf 'GRUB_THEME="%s/themes/poly/theme.txt"\n' "$d" >grub.d/67theme.cfg
 echo 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"' >grub.d/77plymouth.cfg
-echo 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT a=b"' >grub.d/eac.cfg
+echo 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT a=b"' >grub.d/local.cfg
+echo "# protected" >grub.d/eac.cfg
 echo "GRUB_DEFAULT='Advanced options>entry'
 GRUB_TIMEOUT_STYLE=hidden
 GRUB_TIMEOUT=0
@@ -62,7 +63,7 @@ for x in ${sysconfdir}/default/grub.d/*.cfg ; do
   if [ -e "$x" ]; then . "$x"; fi
 done
 if [ "$GRUB_RECORDFAIL_TIMEOUT" = 7 ]; then
-    test ! -e grub.d/90-local.cfg && test -e grub.d/eac.cfg && grep -q 'quiet splash' grub.d/77plymouth.cfg || exit 42
+    test ! -e grub.d/90-local.cfg && test -e grub.d/local.cfg && grep -q 'quiet splash' grub.d/77plymouth.cfg || exit 42
     echo checked > draft-checked
 fi
 [ "$1" = -o ] || exit 2

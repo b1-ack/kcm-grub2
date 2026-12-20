@@ -280,6 +280,12 @@ void KCMGRUB2::refreshChoices(const QString &grubDefault, const QString &next)
     if (!next.isEmpty() && ui->nextEntry->findData(next) < 0) {
         ui->nextEntry->addItem(next, next);
     }
+    auto *popup = ui->nextEntry->view();
+    const int padding = ui->nextEntry->fontMetrics().horizontalAdvance(QStringLiteral("MMMM"));
+    popup->setMinimumWidth(qMin(popup->sizeHintForColumn(0) + padding,
+                                ui->nextEntry->screen()->availableGeometry().width() - padding));
+    for (int i = 0; i < ui->nextEntry->count(); ++i)
+        ui->nextEntry->setItemData(i, ui->nextEntry->itemText(i), Qt::ToolTipRole);
     ui->nextEntry->setCurrentIndex(qMax(0, ui->nextEntry->findData(next)));
     ui->nextEntry->setEnabled(!m_entries.isEmpty() || !next.isEmpty());
     ui->combobox_default->clear();
@@ -1214,6 +1220,7 @@ void KCMGRUB2::setupConnections()
         m_dirtyBits.setBit(grubDefaultDirty);
         markAsChanged();
     });
+    connect(ui->nextEntry, &QComboBox::currentTextChanged, ui->nextEntry, &QWidget::setToolTip);
     connect(ui->nextEntry, &QComboBox::activated, this, [this] {
         m_missingNext.clear();
         markAsChanged();

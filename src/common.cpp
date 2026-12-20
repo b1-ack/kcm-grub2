@@ -185,7 +185,8 @@ bool GrubSettings::editableFragment(const QString &name)
 {
     static const QRegularExpression pattern(QStringLiteral(R"(^[A-Za-z0-9_+-][A-Za-z0-9_.+-]*\.cfg\z)"));
     return name.size() <= 255 && pattern.match(name).hasMatch()
-        && name < QLatin1String("zzzz-kcm-grub2.cfg") && name != QLatin1String("09_kcm_grub2_menu.cfg");
+        && name < QLatin1String("zzzz-kcm-grub2.cfg") && name != QLatin1String("09_kcm_grub2_menu.cfg")
+        && name != QLatin1String("eac.cfg");
 }
 
 using FragmentIssue = GrubSettings::FragmentIssue;

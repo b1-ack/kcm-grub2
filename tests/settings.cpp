@@ -75,7 +75,7 @@ int main()
         || config.validFragments({{fragment, QStringLiteral("GRUB_TIMEOUT=4")}}, {{QStringLiteral("GRUB_TIMEOUT"), QStringLiteral("3")}})
         || config.validFragments({{QStringLiteral("67theme.cfg"), QJsonValue::Null}}, {{theme, QJsonValue::Null}})) return 20;
     for (const auto &name : {QStringLiteral("../file.cfg"), QStringLiteral("x/y.cfg"), QStringLiteral("file"),
-                             QStringLiteral("09_kcm_grub2_menu.cfg"), QStringLiteral("zzzz-kcm-grub2.cfg")}) {
+                             QStringLiteral("eac.cfg"), QStringLiteral("09_kcm_grub2_menu.cfg"), QStringLiteral("zzzz-kcm-grub2.cfg")}) {
         if (GrubSettings::editableFragment(name)) return 21;
     }
     for (const auto &line : {QStringLiteral("PATH=/tmp"), QStringLiteral("GRUB_THEME=\"$(command)\""),

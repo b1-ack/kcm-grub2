@@ -1832,8 +1832,8 @@ msgstr "Нет файлов конфигурации."
 msgid "This file is read-only."
 msgstr "Файл доступен только для чтения."
 
-msgid "File name (e.g. 90-local.cfg)"
-msgstr "Имя файла (например, 90-local.cfg)"
+msgid "File name"
+msgstr "Имя файла"
 
 msgid "Invalid, reserved or duplicate file name."
 msgstr "Недопустимое, зарезервированное или уже занятое имя файла."
