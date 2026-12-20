@@ -20,6 +20,11 @@
 
 //Qt
 #include <QEventLoop>
+#include <QTimer>
+#include <QFile>
+#include <QRegularExpression>
+#include <sys/stat.h>
+#include <QSet>
 
 //KDE
 #include <KLocalizedString>
@@ -152,35 +157,127 @@ QPkBackend::~QPkBackend()
 {
 }
 
+static QString uniqueInstalledPackage(PackageKit::Transaction *transaction)
+{
+    if (!transaction) return {};
+    QEventLoop loop;
+    QSet<QString> ids;
+    bool success = false;
+    QObject::connect(transaction, &PackageKit::Transaction::package, &loop,
+                     [&](PackageKit::Transaction::Info info, const QString &id) {
+        if (info == PackageKit::Transaction::InfoInstalled) ids.insert(id);
+    });
+    QObject::connect(transaction, &PackageKit::Transaction::finished, &loop,
+                     [&](PackageKit::Transaction::Exit status) {
+        success = status == PackageKit::Transaction::ExitSuccess;
+        loop.quit();
+    });
+    QObject::connect(transaction, &QObject::destroyed, &loop, &QEventLoop::quit);
+    QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+    loop.exec(QEventLoop::ExcludeUserInputEvents);
+    return success && ids.size() == 1 ? *ids.cbegin() : QString();
+}
+
 QStringList QPkBackend::ownerPackage(const QString &fileName)
 {
-    auto *t = PackageKit::Daemon::searchFiles(fileName);
-    m_packageId.clear();
-    QEventLoop loop;
-    connect(t, &PackageKit::Transaction::finished, &loop, &QEventLoop::quit);
-    connect(t, &PackageKit::Transaction::finished, this, &QPkBackend::slotFinished);
-    connect(t, &PackageKit::Transaction::package, this, &QPkBackend::slotPackage);
-    loop.exec();
-    return m_status == PackageKit::Transaction::ExitSuccess && !m_packageId.isNull() ?
-                QStringList() << PackageKit::Transaction::packageName(m_packageId) << PackageKit::Transaction::packageVersion(m_packageId) : QStringList();
+    using Tx = PackageKit::Transaction;
+    auto id = uniqueInstalledPackage(PackageKit::Daemon::searchFiles(fileName, Tx::FilterInstalled));
+    // Debian split kernels install a hard link in /boot. Only the original
+    // path in /usr/lib/modules is recorded in the package database.
+    static const QRegularExpression image(QStringLiteral(R"(^/boot/vmlinuz-([0-9][a-zA-Z0-9._+-]*)\z)"));
+    const auto match = image.match(fileName);
+    if (id.isEmpty() && match.hasMatch()) {
+        const auto release = match.captured(1);
+        const auto binary = QStringLiteral("/usr/lib/modules/%1/vmlinuz").arg(release);
+        struct stat boot{}, modules{};
+        if (::lstat(QFile::encodeName(fileName).constData(), &boot) != 0 || !S_ISREG(boot.st_mode)
+            || ::lstat(QFile::encodeName(binary).constData(), &modules) != 0
+            || boot.st_dev != modules.st_dev || boot.st_ino != modules.st_ino) return {};
+        const auto owner = uniqueInstalledPackage(PackageKit::Daemon::searchFiles(binary, Tx::FilterInstalled));
+        const QString binaryName = QStringLiteral("linux-binary-") + release;
+        if (owner.isEmpty() || Tx::packageName(owner) != binaryName) return {};
+        const QString imageName = QStringLiteral("linux-image-") + release;
+        id = uniqueInstalledPackage(PackageKit::Daemon::resolve(imageName, Tx::FilterInstalled));
+        if (id.isEmpty() || Tx::packageName(id) != imageName || Tx::packageVersion(owner) != Tx::packageVersion(id)
+            || Tx::packageArch(owner) != Tx::packageArch(id)) return {};
+        m_owners.insert(binaryName, owner);
+        m_splitBinaries.insert(imageName, binaryName);
+    }
+    if (id.isEmpty()) return {};
+    const auto name = PackageKit::Transaction::packageName(id);
+    m_owners.insert(name, id);
+    return {name, PackageKit::Transaction::packageVersion(id)};
 }
+
 void QPkBackend::markForRemoval(const QString &packageName)
 {
-    if (!m_remove.contains(packageName) && packageExists(packageName)) {
-        m_remove.append(PackageKit::Transaction::packageName(m_packageId));
-        m_removeIds.append(m_packageId);
+    if (m_remove.contains(packageName)) return;
+    const auto id = uniqueInstalledPackage(PackageKit::Daemon::resolve(packageName, PackageKit::Transaction::FilterInstalled));
+    if (id.isEmpty() || PackageKit::Transaction::packageName(id) != packageName
+        || (m_owners.contains(packageName) && m_owners.value(packageName) != id)) return;
+    if (m_splitBinaries.contains(packageName)) {
+        const auto binary = m_splitBinaries.value(packageName);
+        markForRemoval(binary);
+        if (!m_remove.contains(binary)) return;
     }
+    m_remove.append(packageName);
+    m_removeIds.append(id);
 }
+
 QStringList QPkBackend::markedForRemoval() const
 {
     return m_remove;
 }
+// Some backends can propose removing dependent packages even when
+// allowDeps is false. Never approve more than the user saw in the dialog.
+static bool removalMatches(const QStringList &ids)
+{
+    using Tx = PackageKit::Transaction;
+    if (ids.isEmpty()) return false;
+    auto *preview = PackageKit::Daemon::removePackages(ids, false, false, Tx::TransactionFlagSimulate);
+    if (!preview) return false;
+    QEventLoop loop;
+    QSet<QString> removals;
+    bool success = false;
+    bool unexpected = false;
+    QObject::connect(preview, &Tx::package, &loop, [&](Tx::Info info, const QString &id) {
+        if (info == Tx::InfoRemoving) removals.insert(id);
+        else if (info == Tx::InfoInstalling || info == Tx::InfoUpdating || info == Tx::InfoObsoleting
+                 || info == Tx::InfoDowngrading || info == Tx::InfoReinstalling) unexpected = true;
+    });
+    QObject::connect(preview, &Tx::finished, &loop, [&](Tx::Exit status) {
+        success = status == Tx::ExitSuccess;
+        loop.quit();
+    });
+    QObject::connect(preview, &QObject::destroyed, &loop, &QEventLoop::quit);
+    QTimer::singleShot(120000, &loop, &QEventLoop::quit);
+    loop.exec(QEventLoop::ExcludeUserInputEvents);
+    return success && !unexpected && removals == QSet<QString>(ids.begin(), ids.end());
+}
+
 void QPkBackend::removePackages()
 {
-    m_t = PackageKit::Daemon::removePackages(m_removeIds, false, true);
+    if (!removalMatches(m_removeIds)) {
+        Q_EMIT finished(false);
+        return;
+    }
+    m_t = PackageKit::Daemon::removePackages(m_removeIds, false, false);
+    if (!m_t) {
+        Q_EMIT finished(false);
+        return;
+    }
     connect(m_t, &PackageKit::Transaction::percentageChanged, this, &QPkBackend::slotUpdateProgress);
     connect(m_t, &PackageKit::Transaction::statusChanged, this, &QPkBackend::slotUpdateProgress);
-    connect(m_t, &PackageKit::Transaction::finished, this, &QPkBackend::slotFinished);
+    connect(m_t, &PackageKit::Transaction::finished, this, [this](PackageKit::Transaction::Exit status) {
+        m_t = nullptr;
+        Q_EMIT finished(status == PackageKit::Transaction::ExitSuccess);
+    });
+    connect(m_t, &QObject::destroyed, this, [this] {
+        if (m_t) {
+            m_t = nullptr;
+            Q_EMIT finished(false);
+        }
+    });
 }
 void QPkBackend::undoChanges()
 {
@@ -188,31 +285,7 @@ void QPkBackend::undoChanges()
     m_removeIds.clear();
 }
 
-void QPkBackend::slotFinished(PackageKit::Transaction::Exit status, uint runtime)
-{
-    Q_UNUSED(runtime)
-    m_status = status;
-    if (m_t && m_t->role() == PackageKit::Transaction::RoleRemovePackages) {
-        Q_EMIT finished(m_status == PackageKit::Transaction::ExitSuccess);
-    }
-}
-void QPkBackend::slotPackage(PackageKit::Transaction::Info, const QString &packageId, const QString &)
-{
-    m_packageId = packageId;
-}
 void QPkBackend::slotUpdateProgress()
 {
-    Q_EMIT progress(statusToString(m_t->status()), m_t->percentage());
-}
-
-bool QPkBackend::packageExists(const QString &packageName)
-{
-    auto *t = PackageKit::Daemon::resolve(packageName);
-    m_packageId.clear();
-    QEventLoop loop;
-    connect(t, &PackageKit::Transaction::finished, &loop, &QEventLoop::quit);
-    connect(t, &PackageKit::Transaction::finished, this, &QPkBackend::slotFinished);
-    connect(t, &PackageKit::Transaction::package, this, &QPkBackend::slotPackage);
-    loop.exec();
-    return m_status == PackageKit::Transaction::ExitSuccess && !m_packageId.isNull();
+    if (m_t) Q_EMIT progress(statusToString(m_t->status()), m_t->percentage());
 }

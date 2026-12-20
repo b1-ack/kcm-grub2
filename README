@@ -82,6 +82,17 @@ Customizer scripts remain in place. Unsupported GRUB constructs such as
 several entries inside one shared conditional may prevent editing.
 Layouts are specific to the generator names and ids in the target system.
 
+Removing kernel packages
+------------------------
+
+Apply or discard pending edits before opening Remove Old Entries. The
+dialog lists installed packages for recognized versioned kernel images
+under /boot, including paths relative to a separate boot partition. It
+skips the running release and symbolic links. Check the desired packages
+manually and review the list. A different installed kernel may be newer
+than the running one. PackageKit is asked to keep unrelated dependencies.
+The module reloads the configuration after successful removal.
+
 Theme archives and offline systems
 ----------------------------------
 

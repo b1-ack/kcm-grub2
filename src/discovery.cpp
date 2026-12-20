@@ -11,7 +11,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <KAuth/Action>
-#include <KAuth/ExecuteJob>
+#include "autherror.h"
 #include <KLocalizedString>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -48,7 +48,7 @@ void KCMGRUB2::discoverSystems()
     const bool ok=job->exec();
     progress.hide();
     if (!ok) {
-        QMessageBox::warning(widget(),u"os-prober"_s,job->errorText());
+        QMessageBox::warning(widget(),u"os-prober"_s,authErrorText(job));
         return;
     }
     const auto results=QJsonDocument::fromJson(job->data().value(u"systems"_s).toByteArray()).toVariant().toList();

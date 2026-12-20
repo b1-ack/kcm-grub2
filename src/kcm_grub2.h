@@ -72,8 +72,6 @@ private Q_SLOTS:
     void slotGrubDisableLinuxUuidChanged();
     void slotInstallBootloader();
 
-    void slotUpdateSuggestions();
-    void slotTriggeredSuggestion(QAction *action);
 
 private:
     struct ColorInfo {
@@ -152,6 +150,7 @@ private:
     int m_previousTimeout = 5;
     QString m_menuTheme;
     QString m_missingDefault;
+    QString m_missingNext;
     GrubSettings m_config;
     QHash<QString, QWidget *> m_advanced;
     QString m_source;
@@ -163,7 +162,8 @@ private:
     QHash<QString, QString> m_devices;
     QStringList m_resolutions;
     bool m_resolutionsEmpty;
-    bool m_resolutionsForceRead;
+    QString m_terminalInput;
+    QString m_terminalOutput;
     QStringList m_locales;
 };
 

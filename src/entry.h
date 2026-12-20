@@ -48,6 +48,8 @@ public:
     int level() const;
     QList<Entry::Title> ancestors() const;
     QString kernel() const;
+    QString removableKernel(const QString &runningRelease) const;
+    bool matchesPath(const QString &path) const;
 
     void setTitle(const Entry::Title &title);
     void setTitle(const QString &strTitle, int numTitle);

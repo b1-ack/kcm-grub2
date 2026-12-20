@@ -676,6 +676,11 @@ msgctxt "@item:inlistbox"
 msgid "Kernel %1"
 msgstr "Ядро %1"
 
+#: src/kcm_grub2.cpp
+#, kde-format
+msgid "Apply or discard your pending changes before removing kernels."
+msgstr "Перед удалением ядер примените или отмените несохранённые изменения."
+
 #: src/removeDlg.cpp:116
 #, kde-format
 msgctxt "@info"
@@ -1798,3 +1803,12 @@ msgstr "Использовать %1 без фильтров Grub Customizer"
 
 msgid "View generator source…"
 msgstr "Показать код генератора…"
+
+msgid "Authorization was denied."
+msgstr "Доступ запрещён."
+
+msgid "Authorization was cancelled."
+msgstr "Авторизация отменена."
+
+msgid "The bootloader helper failed (error %1)."
+msgstr "Ошибка вспомогательной программы загрузчика (код %1)."

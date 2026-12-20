@@ -176,7 +176,7 @@ ActionReply Helper::environment(QVariantMap args)
         if (!changes.isObject() || !burgDefaults(old,changes.object(),safe) || safe!=bytes) return failed(path);
     }
     const auto checker=burg && QFileInfo(u"/usr/bin/burg-script-check"_s).isExecutable()
-        ? u"/usr/bin/burg-script-check"_s : u"/usr/bin/grub-script-check"_s;
+        ? u"/usr/bin/burg-script-check"_s : u"/usr/bin/"_s + grubTool(u"script-check"_s);
     const auto text=QString::fromUtf8(bytes);
     auto error=BootMenu::validate(text,menu?checker:u"/bin/sh"_s);
     if (!error.isEmpty()) return failed(error);

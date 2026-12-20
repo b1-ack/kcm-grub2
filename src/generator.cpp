@@ -77,7 +77,7 @@ int main(int argc, char **argv)
     if (!error.isEmpty()) return fail(error);
     const QRegularExpression linuxLine(u"^[ \\t]*linux(?:16|efi)?\\s+"_s, QRegularExpression::MultilineOption);
     if (QString::fromUtf8(base).contains(linuxLine) && !text.contains(linuxLine)) return fail(u"Cannot hide every Linux entry"_s);
-    const auto syntax = validate(text, u"grub-script-check"_s);
+    const auto syntax = validate(text, grubTool(u"script-check"_s));
     if (!syntax.isEmpty()) return fail(syntax);
     // Retain the latest generator output for reset, trash and subsequent edits.
     // This is data, not a shell fragment. Never put it in default/grub.d.

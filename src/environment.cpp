@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "config.h"
 #include "kcm_grub2.h"
 #include "menueditor.h"
 #include <KLocalizedString>
 #include <KAuth/Action>
-#include <KAuth/ExecuteJob>
+#include "autherror.h"
 #include <Solid/Block>
 #include <Solid/Device>
 #include <Solid/StorageVolume>
@@ -50,7 +51,7 @@ bool request(QWidget *parent, const QVariantMap &args,QVariantMap &reply)
     action.setTimeout(180000);
     auto *job=action.execute();
     if (!job->exec()) {
-        QMessageBox::warning(parent,i18n("Bootloader"),job->errorText());
+        QMessageBox::warning(parent,i18n("Bootloader"),authErrorText(job));
         return false;
     }
     reply=job->data();
@@ -92,7 +93,7 @@ void editFile(QWidget *parent,const QString &base,const QString &relative,bool m
         return;
     }
     const auto checker=burg && QFileInfo(u"/usr/bin/burg-script-check"_s).isExecutable()
-        ? u"/usr/bin/burg-script-check"_s : u"/usr/bin/grub-script-check"_s;
+        ? u"/usr/bin/burg-script-check"_s : u"/usr/bin/"_s + grubTool(u"script-check"_s);
     QDialog dialog(parent);
     dialog.setWindowTitle(path);
     dialog.resize(890,630);
@@ -188,10 +189,17 @@ void editFile(QWidget *parent,const QString &base,const QString &relative,bool m
         }
         if (tree && tree->changed() && !raw->document()->isModified()) text=tree->preview(error);
         if (text.toUtf8()==original) { dialog.accept(); return; }
+        const auto bytes = text.toUtf8();
+        if (bytes.trimmed().isEmpty() || bytes.size() > 32*1024*1024 || bytes.contains('\0'))
+            error = i18n("Invalid GRUB settings.");
         if (error.isEmpty()) error=BootMenu::validate(text,menu?checker:u"/bin/sh"_s);
         const QRegularExpression kernel(u"^[ \\t]*linux(?:efi|16)?\\s+"_s,QRegularExpression::MultilineOption);
-        if (menu && error.isEmpty() && (BootMenu::parse(text).items.isEmpty()
-            || (QString::fromUtf8(original).contains(kernel) && !text.contains(kernel)))) error=i18n("No boot entries left");
+        if (menu && error.isEmpty()) {
+            const auto doc = BootMenu::parse(text);
+            error = doc.error;
+            if (error.isEmpty() && (doc.items.isEmpty() || (QString::fromUtf8(original).contains(kernel) && !text.contains(kernel))))
+                error = i18n("No boot entries left");
+        }
         if (!error.isEmpty()) {QMessageBox::warning(&dialog,i18n("Invalid GRUB settings."),error);return;}
         if (QMessageBox::question(&dialog,i18n("Review GRUB changes"),i18n("Replace %1 and keep the previous file in %2?",path,backup),
             QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Yes) return;

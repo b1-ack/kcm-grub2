@@ -31,6 +31,8 @@ cmake-build-debug*
 .clangd
 .cache
 
+.vm-check.*
+
 # dpkg-buildpackage and debhelper
 /obj-*/
 /debian/.debhelper/

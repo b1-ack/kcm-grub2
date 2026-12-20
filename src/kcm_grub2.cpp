@@ -19,6 +19,7 @@
 // krazy:excludeall=cpp
 
 // Own
+#include <algorithm>
 #include <utility>
 #include "kcm_grub2.h"
 
@@ -37,7 +38,7 @@
 
 // KDE
 #include <KAuth/Action>
-#include <KAuth/ExecuteJob>
+#include "autherror.h"
 #include <KLocalizedString>
 #include <KMessageBox>
 #include <KPluginFactory>
@@ -84,6 +85,9 @@ void KCMGRUB2::defaults()
     }
     Action defaultsAction(QStringLiteral("org.kde.kcontrol.kcmgrub2.defaults"));
     defaultsAction.addArgument(QStringLiteral("revision"), m_config.revision);
+    defaultsAction.addArgument(QStringLiteral("layoutRevision"), BootMenu::digest(m_layout));
+    defaultsAction.addArgument(QStringLiteral("menuRevision"), BootMenu::digest(m_menuText.toUtf8()));
+    defaultsAction.setTimeout(300000);
     defaultsAction.setHelperId(QStringLiteral("org.kde.kcontrol.kcmgrub2"));
     defaultsAction.setParentWindow(widget()->window()->windowHandle());
 
@@ -92,7 +96,7 @@ void KCMGRUB2::defaults()
         load();
         KMessageBox::information(widget(), i18nc("@info", "Successfully restored the default values."));
     } else {
-        KMessageBox::detailedError(widget(), i18nc("@info", "Failed to restore the default values."), defaultsJob->errorText());
+        KMessageBox::detailedError(widget(), i18nc("@info", "Failed to restore the default values."), authErrorText(defaultsJob));
     }
 }
 void KCMGRUB2::load()
@@ -100,6 +104,7 @@ void KCMGRUB2::load()
     m_source = QString();
     m_menuTheme.clear();
     m_missingDefault.clear();
+    m_missingNext.clear();
     m_menuText.clear();
     m_regenerate = false;
     m_layout.clear();
@@ -223,11 +228,15 @@ void KCMGRUB2::load()
     ui->lineedit_cmdline->setText(unquoteWord(m_settings.value(QStringLiteral("GRUB_CMDLINE_LINUX"))));
 
     QString grubTerminal = unquoteWord(m_settings.value(QStringLiteral("GRUB_TERMINAL")));
+    m_terminalInput = unquoteWord(m_settings.value(QStringLiteral("GRUB_TERMINAL_INPUT")));
+    m_terminalOutput = unquoteWord(m_settings.value(QStringLiteral("GRUB_TERMINAL_OUTPUT")));
     ui->lineedit_terminal->setText(grubTerminal);
     ui->lineedit_terminalInput->setReadOnly(!grubTerminal.isEmpty());
+    ui->pushbutton_terminalInputSuggestions->setEnabled(grubTerminal.isEmpty());
     ui->lineedit_terminalOutput->setReadOnly(!grubTerminal.isEmpty());
-    ui->lineedit_terminalInput->setText(!grubTerminal.isEmpty() ? grubTerminal : unquoteWord(m_settings.value(QStringLiteral("GRUB_TERMINAL_INPUT"))));
-    ui->lineedit_terminalOutput->setText(!grubTerminal.isEmpty() ? grubTerminal : unquoteWord(m_settings.value(QStringLiteral("GRUB_TERMINAL_OUTPUT"))));
+    ui->pushbutton_terminalOutputSuggestions->setEnabled(grubTerminal.isEmpty());
+    ui->lineedit_terminalInput->setText(!grubTerminal.isEmpty() ? grubTerminal : m_terminalInput);
+    ui->lineedit_terminalOutput->setText(!grubTerminal.isEmpty() ? grubTerminal : m_terminalOutput);
 
     ui->lineedit_distributor->setText(unquoteWord(m_settings.value(QStringLiteral("GRUB_DISTRIBUTOR"))));
     ui->lineedit_serial->setText(unquoteWord(m_settings.value(QStringLiteral("GRUB_SERIAL_COMMAND"))));
@@ -294,8 +303,7 @@ void KCMGRUB2::refreshChoices(const QString &grubDefault, const QString &next)
         int entryIndex = -1;
         for (int i = 0; i < m_entries.size(); i++) {
             const auto &candidate = m_entries.at(i);
-            if (candidate.type() == Entry::Menuentry && (candidate.fullNumTitle() == grubDefault
-                || candidate.fullTitle() == grubDefault || candidate.fullId() == grubDefault)) {
+            if (candidate.type() == Entry::Menuentry && candidate.matchesPath(grubDefault)) {
                 entryIndex = i;
                 break;
             }
@@ -339,7 +347,9 @@ void KCMGRUB2::save()
             KMessageBox::error(widget(), i18n("Select a boot entry first."));
             return;
         }
-        if (ui->checkBox_savedefault->isChecked()) {
+        const bool keepSaved = !m_dirtyBits.testBit(grubSavedefaultDirty)
+            && unquoteWord(m_config.values.value(QStringLiteral("GRUB_DEFAULT"))) == QLatin1String("saved");
+        if (ui->checkBox_savedefault->isChecked() || keepSaved) {
             m_settings[QStringLiteral("GRUB_DEFAULT")] = QStringLiteral("saved");
             grubDefault = selected;
         } else {
@@ -457,7 +467,7 @@ void KCMGRUB2::save()
         }
     }
     if (m_dirtyBits.testBit(grubTerminalInputDirty)) {
-        QString terminalInput = ui->lineedit_terminalInput->text();
+        const auto &terminalInput = m_terminalInput;
         if (!terminalInput.isEmpty()) {
             m_settings[QStringLiteral("GRUB_TERMINAL_INPUT")] = quoteWord(terminalInput);
         } else {
@@ -465,7 +475,7 @@ void KCMGRUB2::save()
         }
     }
     if (m_dirtyBits.testBit(grubTerminalOutputDirty)) {
-        QString terminalOutput = ui->lineedit_terminalOutput->text();
+        const auto &terminalOutput = m_terminalOutput;
         if (!terminalOutput.isEmpty()) {
             m_settings[QStringLiteral("GRUB_TERMINAL_OUTPUT")] = quoteWord(terminalOutput);
         } else {
@@ -528,7 +538,7 @@ void KCMGRUB2::save()
     if (menuChanged && !policy.isEmpty()) {
         QString error;
         const auto text = m_menuEditor->preview(error);
-        if (error.isEmpty()) error = BootMenu::validate(text, QStringLiteral("grub-script-check"));
+        if (error.isEmpty()) error = BootMenu::validate(text, grubTool(QStringLiteral("script-check")));
         if (!error.isEmpty()) {
             KMessageBox::detailedError(widget(), i18n("Invalid boot entry"), error);
             return;
@@ -595,7 +605,7 @@ void KCMGRUB2::save()
 
     KAuth::ExecuteJob *saveJob = saveAction.execute(KAuth::Action::AuthorizeOnlyMode);
     if (!saveJob->exec()) {
-        KMessageBox::detailedError(widget(), i18nc("@info", "Failed to save GRUB settings."), saveJob->errorText());
+        KMessageBox::detailedError(widget(), i18nc("@info", "Failed to save GRUB settings."), authErrorText(saveJob));
         return;
     }
     saveJob = saveAction.execute();
@@ -637,13 +647,17 @@ void KCMGRUB2::save()
                                        QString::fromUtf8(saveJob->data().value(QStringLiteral("output")).toByteArray().constData())); // krazy:exclude=qclasses
         load();
     } else {
-        KMessageBox::detailedError(widget(), i18nc("@info", "Failed to save GRUB settings."), saveJob->errorText());
+        KMessageBox::detailedError(widget(), i18nc("@info", "Failed to save GRUB settings."), authErrorText(saveJob));
     }
 }
 
 void KCMGRUB2::slotRemoveOldEntries()
 {
 #if HAVE_QAPT || HAVE_QPACKAGEKIT
+    if (needsSave()) {
+        KMessageBox::information(widget(), i18n("Apply or discard your pending changes before removing kernels."));
+        return;
+    }
     QPointer<RemoveDialog> removeDlg = new RemoveDialog(m_entries, widget());
     if (removeDlg->exec()) {
         load();
@@ -773,8 +787,26 @@ void KCMGRUB2::slotGrubGfxpayloadLinuxChanged()
 }
 void KCMGRUB2::slotResolutionsRefresh()
 {
-    m_resolutionsForceRead = true;
-    load();
+    Action action(QStringLiteral("org.kde.kcontrol.kcmgrub2.load"));
+    action.setHelperId(QStringLiteral("org.kde.kcontrol.kcmgrub2"));
+    action.addArgument(QStringLiteral("operations"), int(Vbe));
+    action.setParentWindow(widget()->window()->windowHandle());
+    auto *job = action.execute();
+    if (!job->exec()) {
+        KMessageBox::error(widget(), authErrorText(job));
+        return;
+    }
+    const auto mode = ui->combobox_gfxmode->currentData();
+    const auto payload = ui->combobox_gfxpayload->currentData();
+    m_resolutions.append(job->data().value(QStringLiteral("gfxmodes")).toStringList());
+    m_resolutions.removeDuplicates();
+    sortResolutions();
+    showResolutions();
+    ui->combobox_gfxmode->setCurrentIndex(ui->combobox_gfxmode->findData(mode));
+    ui->combobox_gfxpayload->setCurrentIndex(ui->combobox_gfxpayload->findData(payload));
+    m_resolutionsEmpty = false;
+    ui->toolButton_refreshGfxmode->hide();
+    ui->toolButton_refreshGfxpayload->hide();
 }
 void KCMGRUB2::slotGrubColorNormalChanged()
 {
@@ -839,18 +871,23 @@ void KCMGRUB2::slotGrubTerminalChanged()
 {
     QString grubTerminal = ui->lineedit_terminal->text();
     ui->lineedit_terminalInput->setReadOnly(!grubTerminal.isEmpty());
+    ui->pushbutton_terminalInputSuggestions->setEnabled(grubTerminal.isEmpty());
     ui->lineedit_terminalOutput->setReadOnly(!grubTerminal.isEmpty());
-    ui->lineedit_terminalInput->setText(!grubTerminal.isEmpty() ? grubTerminal : unquoteWord(m_settings.value(QStringLiteral("GRUB_TERMINAL_INPUT"))));
-    ui->lineedit_terminalOutput->setText(!grubTerminal.isEmpty() ? grubTerminal : unquoteWord(m_settings.value(QStringLiteral("GRUB_TERMINAL_OUTPUT"))));
+    ui->pushbutton_terminalOutputSuggestions->setEnabled(grubTerminal.isEmpty());
+    ui->lineedit_terminalInput->setText(!grubTerminal.isEmpty() ? grubTerminal : m_terminalInput);
+    ui->lineedit_terminalOutput->setText(!grubTerminal.isEmpty() ? grubTerminal : m_terminalOutput);
     m_dirtyBits.setBit(grubTerminalDirty);
+    markAsChanged();
 }
 void KCMGRUB2::slotGrubTerminalInputChanged()
 {
+    m_terminalInput = ui->lineedit_terminalInput->text();
     m_dirtyBits.setBit(grubTerminalInputDirty);
     markAsChanged();
 }
 void KCMGRUB2::slotGrubTerminalOutputChanged()
 {
+    m_terminalOutput = ui->lineedit_terminalOutput->text();
     m_dirtyBits.setBit(grubTerminalOutputDirty);
     markAsChanged();
 }
@@ -879,67 +916,6 @@ void KCMGRUB2::slotInstallBootloader()
     QPointer<InstallDialog> installDlg = new InstallDialog(widget());
     installDlg->exec();
     delete installDlg;
-}
-
-void KCMGRUB2::slotUpdateSuggestions()
-{
-    if (!sender()->isWidgetType()) {
-        return;
-    }
-
-    QLineEdit *lineEdit = nullptr;
-    if (ui->pushbutton_cmdlineDefaultSuggestions->isDown()) {
-        lineEdit = ui->lineedit_cmdlineDefault;
-    } else if (ui->pushbutton_cmdlineSuggestions->isDown()) {
-        lineEdit = ui->lineedit_cmdline;
-    } else if (ui->pushbutton_terminalSuggestions->isDown()) {
-        lineEdit = ui->lineedit_terminal;
-    } else if (ui->pushbutton_terminalInputSuggestions->isDown()) {
-        lineEdit = ui->lineedit_terminalInput;
-    } else if (ui->pushbutton_terminalOutputSuggestions->isDown()) {
-        lineEdit = ui->lineedit_terminalOutput;
-    } else {
-        return;
-    }
-
-    const auto actions = qobject_cast<const QWidget *>(sender())->actions();
-    for (QAction *action : actions) {
-        if (!action->isCheckable()) {
-            action->setCheckable(true);
-        }
-        action->setChecked(lineEdit->text().contains(QRegularExpression(QString(QLatin1String("\\b%1\\b")).arg(action->data().toString()))));
-    }
-}
-void KCMGRUB2::slotTriggeredSuggestion(QAction *action)
-{
-    QLineEdit *lineEdit = nullptr;
-    void (KCMGRUB2::*updateFunction)() = nullptr;
-    if (ui->pushbutton_cmdlineDefaultSuggestions->isDown()) {
-        lineEdit = ui->lineedit_cmdlineDefault;
-        updateFunction = &KCMGRUB2::slotGrubCmdlineLinuxDefaultChanged;
-    } else if (ui->pushbutton_cmdlineSuggestions->isDown()) {
-        lineEdit = ui->lineedit_cmdline;
-        updateFunction = &KCMGRUB2::slotGrubCmdlineLinuxChanged;
-    } else if (ui->pushbutton_terminalSuggestions->isDown()) {
-        lineEdit = ui->lineedit_terminal;
-        updateFunction = &KCMGRUB2::slotGrubTerminalChanged;
-    } else if (ui->pushbutton_terminalInputSuggestions->isDown()) {
-        lineEdit = ui->lineedit_terminalInput;
-        updateFunction = &KCMGRUB2::slotGrubTerminalInputChanged;
-    } else if (ui->pushbutton_terminalOutputSuggestions->isDown()) {
-        lineEdit = ui->lineedit_terminalOutput;
-        updateFunction = &KCMGRUB2::slotGrubTerminalOutputChanged;
-    } else {
-        return;
-    }
-
-    QString lineEditText = lineEdit->text();
-    if (!action->isChecked()) {
-        lineEdit->setText(lineEditText.remove(QRegularExpression(QString(QLatin1String("\\b%1\\b")).arg(action->data().toString()))).simplified());
-    } else {
-        lineEdit->setText(lineEditText.isEmpty() ? action->data().toString() : lineEditText + QLatin1Char(' ') + action->data().toString());
-    }
-    (this->*updateFunction)();
 }
 
 void KCMGRUB2::setupColors(std::initializer_list<ColorInfo> colorInfos)
@@ -978,10 +954,10 @@ void KCMGRUB2::setupObjects()
         ui->tabwidget->insertTab(i, area, title);
     }
     m_menuEditor = new MenuEditor;
+    m_menuEditor->setChecker(grubTool(QStringLiteral("script-check")));
     ui->tabwidget->insertTab(1, m_menuEditor, i18n("Boot menu"));
     ui->tabwidget->setCurrentIndex(0);
     m_resolutionsEmpty = true;
-    m_resolutionsForceRead = false;
 
     QTreeView *view = new QTreeView(ui->combobox_default);
     view->setHeaderHidden(true);
@@ -1097,7 +1073,7 @@ void KCMGRUB2::setupConnections()
             action.setParentWindow(widget()->window()->windowHandle());
             auto *job=action.execute();
             if (!job->exec()) {
-                KMessageBox::error(widget(),job->errorText());
+                KMessageBox::error(widget(),authErrorText(job));
                 return;
             }
             menu=job->data().value(QStringLiteral("menuContents")).toByteArray();
@@ -1117,7 +1093,14 @@ void KCMGRUB2::setupConnections()
         const auto text = m_menuEditor->preview(error);
         if (error.isEmpty()) {
             const auto previous = ui->combobox_default->currentData(Qt::UserRole+1).toString();
-            const auto next = ui->nextEntry->currentData().toString();
+            auto next = ui->nextEntry->currentData().toString();
+            // Resolve numeric and mixed paths against the old order before moving entries.
+            for (const auto &entry : std::as_const(m_entries)) {
+                if (entry.type() == Entry::Menuentry && entry.matchesPath(next)) {
+                    next = entry.fullId();
+                    break;
+                }
+            }
             readEntryTree(text);
             const auto relocated = [this](const QString &path) {
                 if (path.isEmpty()) return QString();
@@ -1136,8 +1119,20 @@ void KCMGRUB2::setupConnections()
             };
             const auto selected=relocated(previous.isEmpty()?m_missingDefault:previous);
             m_missingDefault = selected.isEmpty() && !previous.isEmpty() ? previous : selected.isEmpty()?m_missingDefault:QString();
-            refreshChoices(selected,relocated(next));
-            if (previous!=selected) m_dirtyBits.setBit(grubDefaultDirty);
+            const auto nextPath = next.isEmpty() ? m_missingNext : next;
+            const auto newNext = relocated(nextPath);
+            m_missingNext = newNext.isEmpty() ? nextPath : QString();
+            refreshChoices(selected, newNext);
+            auto configured = unquoteWord(m_config.values.value(QStringLiteral("GRUB_DEFAULT"), QStringLiteral("0")));
+            if (configured == QLatin1String("saved")) configured = m_env.value(QStringLiteral("saved_entry"), QStringLiteral("0"));
+            const auto matches = [&](const Entry &entry) {
+                return entry.type() == Entry::Menuentry && entry.fullId() == selected && entry.matchesPath(configured);
+            };
+            if (!selected.isEmpty()) {
+                m_dirtyBits.setBit(grubDefaultDirty, std::none_of(m_entries.cbegin(), m_entries.cend(), matches));
+            } else if (!previous.isEmpty()) {
+                m_dirtyBits.setBit(grubDefaultDirty);
+            }
         }
         markAsChanged();
     });
@@ -1146,7 +1141,10 @@ void KCMGRUB2::setupConnections()
         m_dirtyBits.setBit(grubDefaultDirty);
         markAsChanged();
     });
-    connect(ui->nextEntry, &QComboBox::activated, this, &KCMGRUB2::markAsChanged);
+    connect(ui->nextEntry, &QComboBox::activated, this, [this] {
+        m_missingNext.clear();
+        markAsChanged();
+    });
     connect(ui->combobox_default, &QComboBox::activated, this, [this] {
         m_dirtyBits.setBit(grubDefaultDirty);
         markAsChanged();
@@ -1196,22 +1194,49 @@ void KCMGRUB2::setupConnections()
     });
     connect(ui->kurlrequester_theme, &KUrlRequester::textChanged, this, &KCMGRUB2::slotGrubThemeChanged);
 
-    connect(ui->lineedit_cmdlineDefault, &QLineEdit::textEdited, this, &KCMGRUB2::slotGrubCmdlineLinuxDefaultChanged);
-    connect(ui->pushbutton_cmdlineDefaultSuggestions->menu(), &QMenu::aboutToShow, this, &KCMGRUB2::slotUpdateSuggestions);
-    connect(ui->pushbutton_cmdlineDefaultSuggestions->menu(), &QMenu::triggered, this, &KCMGRUB2::slotTriggeredSuggestion);
-    connect(ui->lineedit_cmdline, &QLineEdit::textEdited, this, &KCMGRUB2::slotGrubCmdlineLinuxChanged);
-    connect(ui->pushbutton_cmdlineSuggestions->menu(), &QMenu::aboutToShow, this, &KCMGRUB2::slotUpdateSuggestions);
-    connect(ui->pushbutton_cmdlineSuggestions->menu(), &QMenu::triggered, this, &KCMGRUB2::slotTriggeredSuggestion);
-
-    connect(ui->lineedit_terminal, &QLineEdit::textEdited, this, &KCMGRUB2::slotGrubTerminalChanged);
-    connect(ui->pushbutton_terminalSuggestions->menu(), &QMenu::aboutToShow, this, &KCMGRUB2::slotUpdateSuggestions);
-    connect(ui->pushbutton_terminalSuggestions->menu(), &QMenu::triggered, this, &KCMGRUB2::slotTriggeredSuggestion);
-    connect(ui->lineedit_terminalInput, &QLineEdit::textEdited, this, &KCMGRUB2::slotGrubTerminalInputChanged);
-    connect(ui->pushbutton_terminalInputSuggestions->menu(), &QMenu::aboutToShow, this, &KCMGRUB2::slotUpdateSuggestions);
-    connect(ui->pushbutton_terminalInputSuggestions->menu(), &QMenu::triggered, this, &KCMGRUB2::slotTriggeredSuggestion);
-    connect(ui->lineedit_terminalOutput, &QLineEdit::textEdited, this, &KCMGRUB2::slotGrubTerminalOutputChanged);
-    connect(ui->pushbutton_terminalOutputSuggestions->menu(), &QMenu::aboutToShow, this, &KCMGRUB2::slotUpdateSuggestions);
-    connect(ui->pushbutton_terminalOutputSuggestions->menu(), &QMenu::triggered, this, &KCMGRUB2::slotTriggeredSuggestion);
+    auto bindSuggestions = [this](QMenu *menu, QLineEdit *field, auto changed) {
+        connect(field, &QLineEdit::textEdited, this, changed);
+        for (auto *action : menu->actions()) {
+            action->setCheckable(true);
+            const auto option = action->data().toString();
+            // Match whole arguments. Preserve values such as foo=quiet and quoted strings.
+            const auto positions = [field, option] {
+                static const QRegularExpression token(QStringLiteral(R"rx((?:[^\s"'\\]|\\.|"[^"]*"|'[^']*')+)rx"));
+                QList<qsizetype> starts;
+                auto matches = token.globalMatch(field->text());
+                while (matches.hasNext()) {
+                    const auto match = matches.next();
+                    if (match.captured() == option) starts.prepend(match.capturedStart());
+                }
+                return starts;
+            };
+            connect(menu, &QMenu::aboutToShow, this, [action, positions] {
+                action->setChecked(!positions().isEmpty());
+            });
+            connect(action, &QAction::triggered, this, [this, field, changed, option, positions](bool checked) {
+                auto text = field->text();
+                const auto starts = positions();
+                if (checked && starts.isEmpty()) {
+                    if (!text.isEmpty() && !text.back().isSpace()) text += QLatin1Char(' ');
+                    text += option;
+                } else if (!checked) {
+                    for (const auto start : starts) {
+                        auto length = option.size();
+                        while (start + length < text.size() && text.at(start + length).isSpace()) ++length;
+                        text.remove(start, length);
+                    }
+                    text = text.trimmed();
+                }
+                field->setText(text);
+                (this->*changed)();
+            });
+        }
+    };
+    bindSuggestions(ui->pushbutton_cmdlineDefaultSuggestions->menu(), ui->lineedit_cmdlineDefault, &KCMGRUB2::slotGrubCmdlineLinuxDefaultChanged);
+    bindSuggestions(ui->pushbutton_cmdlineSuggestions->menu(), ui->lineedit_cmdline, &KCMGRUB2::slotGrubCmdlineLinuxChanged);
+    bindSuggestions(ui->pushbutton_terminalSuggestions->menu(), ui->lineedit_terminal, &KCMGRUB2::slotGrubTerminalChanged);
+    bindSuggestions(ui->pushbutton_terminalInputSuggestions->menu(), ui->lineedit_terminalInput, &KCMGRUB2::slotGrubTerminalInputChanged);
+    bindSuggestions(ui->pushbutton_terminalOutputSuggestions->menu(), ui->lineedit_terminalOutput, &KCMGRUB2::slotGrubTerminalOutputChanged);
 
     connect(ui->lineedit_distributor, &QLineEdit::textEdited, this, &KCMGRUB2::slotGrubDistributorChanged);
     connect(ui->lineedit_serial, &QLineEdit::textEdited, this, &KCMGRUB2::slotGrubSerialCommandChanged);
@@ -1224,7 +1249,7 @@ void KCMGRUB2::setupConnections()
 bool KCMGRUB2::readFile(const QString &fileName, QByteArray &fileContents)
 {
     QFile file(fileName);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    if (!file.open(QIODevice::ReadOnly)) {
         qDebug() << "Failed to open file for reading:" << fileName;
         qDebug() << "Error code:" << file.error();
         qDebug() << "Error description:" << file.errorString();
@@ -1232,7 +1257,7 @@ bool KCMGRUB2::readFile(const QString &fileName, QByteArray &fileContents)
         return false;
     }
     fileContents = file.readAll();
-    return true;
+    return file.error() == QFile::NoError;
 }
 void KCMGRUB2::readAll()
 {
@@ -1277,8 +1302,8 @@ void KCMGRUB2::readAll()
         operations |= Locales;
     }
 
-    // Do not prompt for password if only the VBE operation is required, unless forced.
-    if (operations && ((operations & (~Vbe)) || m_resolutionsForceRead)) {
+    // Do not prompt for password if only the VBE operation is required.
+    if (operations & ~Vbe) {
         Action loadAction(QStringLiteral("org.kde.kcontrol.kcmgrub2.load"));
         loadAction.setHelperId(QStringLiteral("org.kde.kcontrol.kcmgrub2"));
         loadAction.addArgument(QStringLiteral("operations"), (int)(operations));
@@ -1288,7 +1313,7 @@ void KCMGRUB2::readAll()
         if (!loadJob->exec()) {
             qCritical() << "KAuth error!";
             qCritical() << "Error code:" << loadJob->error();
-            qCritical() << "Error description:" << loadJob->errorText();
+            qCritical() << "Error description:" << authErrorText(loadJob);
             return;
         }
 
@@ -1332,7 +1357,6 @@ void KCMGRUB2::readAll()
         if (operations.testFlag(Vbe)) {
             m_resolutions = loadJob->data().value(QStringLiteral("gfxmodes")).toStringList();
             m_resolutionsEmpty = false;
-            m_resolutionsForceRead = false;
         }
         if (operations.testFlag(Locales)) {
             m_locales = loadJob->data().value(QStringLiteral("locales")).toStringList();

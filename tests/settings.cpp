@@ -40,6 +40,17 @@ int main()
         || entry.fullTitle() != QLatin1String("More options>Kernel 1")) {
         return 4;
     }
+    if (!entry.matchesPath(QStringLiteral("2>linux-1")) || !entry.matchesPath(QStringLiteral("sub>Kernel 1"))
+        || entry.matchesPath(QStringLiteral("sub>")) || entry.matchesPath(QStringLiteral("linux-1"))) return 17;
+    const auto running = QStringLiteral("6.12.1-amd64");
+    for (const auto &name : {QStringLiteral("/boot/vmlinuz-6.12.1-amd64"), QStringLiteral("/vmlinuz-6.12.1-amd64"),
+                             QStringLiteral("/vmlinuz"), QStringLiteral("/other/vmlinuz-6.1"), QStringLiteral("/boot/initrd.img-6.1")}) {
+        entry.setKernel(name);
+        if (!entry.removableKernel(running).isEmpty()) return 18;
+    }
+    entry.setKernel(QStringLiteral("'/vmlinuz-6.1.0-amd64'"));
+    if (entry.removableKernel(running) != QStringLiteral("/boot/vmlinuz-6.1.0-amd64")
+        || !entry.removableKernel(QString()).isEmpty()) return 19;
     QTemporaryDir dir;
     if (!dir.isValid()) return 5;
     const auto path = dir.filePath(QStringLiteral("grub"));

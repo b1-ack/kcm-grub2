@@ -17,6 +17,7 @@
 
 //Own
 #include <utility>
+#include <QRegularExpression>
 #include "entry.h"
 
 //Project
@@ -79,6 +80,30 @@ QList<Entry::Title> Entry::ancestors() const
 QString Entry::kernel() const
 {
     return m_kernel;
+}
+
+bool Entry::matchesPath(const QString &path) const
+{
+    const auto parts = path.split(QLatin1Char('>'));
+    if (parts.size() != m_ancestors.size() + 1) return false;
+    for (qsizetype i = 0; i < parts.size(); ++i) {
+        const auto &part = parts.at(i);
+        const auto &item = i < m_ancestors.size() ? m_ancestors.at(i) : m_title;
+        if (part.isEmpty() || (part != item.id && part != QString::number(item.num)
+            && part != unquoteWord(item.str))) return false;
+    }
+    return true;
+}
+
+QString Entry::removableKernel(const QString &runningRelease) const
+{
+    // A separate /boot appears as / in GRUB. Ignore unversioned aliases,
+    // custom paths and the running kernel even when BOOT_IMAGE is absent.
+    static const QRegularExpression image(QStringLiteral(
+        R"(^/(?:boot/)?((?:vmlinuz|vmlinux|bzImage)-([0-9][a-zA-Z0-9._+-]*))\z)"));
+    const auto match = image.match(unquoteWord(m_kernel));
+    if (runningRelease.isEmpty() || !match.hasMatch() || match.captured(2) == runningRelease) return {};
+    return QStringLiteral("/boot/") + match.captured(1);
 }
 
 void Entry::setTitle(const Entry::Title &title)

@@ -93,6 +93,7 @@ bool editEntry(QWidget *parent, QJsonObject &node, const QString &checker)
     label->setObjectName(u"entryName"_s);
     form->addRow(i18n("Name"), label);
     auto *type = new QComboBox;
+    type->setObjectName(u"entryType"_s);
     type->addItems({i18n("GRUB code"), u"Linux"_s, u"Linux ISO"_s, u"Chainloader"_s, u"Memtest"_s});
     form->addRow(i18n("Entry type"), type);
     const auto fields = node.value(u"template"_s).toObject();
@@ -104,6 +105,7 @@ bool editEntry(QWidget *parent, QJsonObject &node, const QString &checker)
         partitions->setItemData(partitions->count()-1,uuid.canonicalFilePath(),Qt::ToolTipRole);
     }
     auto *root = partitions->lineEdit();
+    root->setObjectName(u"entryRoot"_s);
     root->setText(fields.value(u"root"_s).toString());
     root->setPlaceholderText(i18n("Filesystem UUID or (hd0,gpt1)"));
     form->addRow(i18n("Partition"), partitions);
@@ -133,6 +135,7 @@ bool editEntry(QWidget *parent, QJsonObject &node, const QString &checker)
         return edit;
     };
     auto *image = fileField(u"image"_s, i18n("Kernel, ISO, EFI or Memtest file"));
+    image->setObjectName(u"entryImage"_s);
     auto *inside = new QLineEdit(fields.value(u"inside"_s).toString(u"/casper/vmlinuz"_s));
     form->addRow(i18n("Kernel inside ISO"), inside);
     auto *initrd = fileField(u"initrd"_s, i18n("Initial RAM disk"));
@@ -154,8 +157,12 @@ bool editEntry(QWidget *parent, QJsonObject &node, const QString &checker)
         const auto device = root->text().trimmed();
         const QString path = image->text().trimmed();
         QString body;
-        if (device.startsWith(u'(')) body = u"set root="_s + quote(device.mid(1, device.size()-2)) + u"\n"_s;
-        else if (!device.isEmpty()) body = u"search --no-floppy --fs-uuid --set=root "_s + quote(device) + u"\n"_s;
+        // An EFI system partition can be on a different disk from GRUB.
+        // Load partition and filesystem support before looking up its UUID.
+        if ((kind == 3 || kind == 4) && path.endsWith(u".efi"_s, Qt::CaseInsensitive))
+            body = u"insmod part_gpt\ninsmod fat\ninsmod chain\n"_s;
+        if (device.startsWith(u'(')) body += u"set root="_s + quote(device.mid(1, device.size()-2)) + u"\n"_s;
+        else if (!device.isEmpty()) body += u"search --no-floppy --fs-uuid --set=root "_s + quote(device) + u"\n"_s;
         if (kind == 2) body += u"loopback loop "_s + quote(path) + u"\n"_s;
         if (kind == 3) {
             body += u"chainloader "_s + (path.isEmpty() ? u"+1"_s : quote(path));

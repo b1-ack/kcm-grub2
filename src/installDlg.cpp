@@ -32,8 +32,9 @@
 #include <KLocalizedString>
 #include <KMessageBox>
 #include <KAuth/Action>
-#include <KAuth/ExecuteJob>
+#include "autherror.h"
 using namespace KAuth;
+#include <Solid/Block>
 #include <Solid/Device>
 #include <Solid/StorageAccess>
 #include <Solid/StorageVolume>
@@ -87,8 +88,10 @@ InstallDialog::InstallDialog(QWidget *parent) : QDialog(parent)
             continue;
         }
 
-        QString uuidDir = QStringLiteral("/dev/disk/by-uuid/"), uuid = volume->uuid(), name;
-        name = (QFile::exists((name = uuidDir + uuid)) || QFile::exists((name = uuidDir + uuid.toLower())) || QFile::exists((name = uuidDir + uuid.toUpper())) ? QFile::symLinkTarget(name) : QString());
+        // The UUID link may point at another partition on a cloned disk.
+        const auto *block = device.as<Solid::Block>();
+        if (!block || block->device().isEmpty()) continue;
+        const auto name = block->device();
         QTreeWidgetItem *item = new QTreeWidgetItem(ui->treeWidget_recover, QStringList() << QString() << name << partition->filePath() << volume->label() << volume->fsType() << KFormat().formatByteSize(volume->size()));
         item->setIcon(1, QIcon::fromTheme(device.icon()));
         item->setTextAlignment(5, Qt::AlignRight | Qt::AlignVCenter);
@@ -131,6 +134,7 @@ void InstallDialog::slotAccepted()
 
     KAuth::ExecuteJob *installJob = installAction.execute(KAuth::Action::AuthorizeOnlyMode);
     if (!installJob->exec()) {
+        KMessageBox::detailedError(this, i18nc("@info", "Failed to install GRUB."), authErrorText(installJob));
         return;
     }
 
@@ -165,7 +169,8 @@ void InstallDialog::slotAccepted()
                                        QStringList(), QString(), nullptr, KMessageBox::Notify,
                                        QString::fromUtf8(installJob->data().value(QStringLiteral("output")).toByteArray())); // krazy:exclude=qclasses
     } else {
-        KMessageBox::detailedError(this, i18nc("@info", "Failed to install GRUB."), installJob->errorText());
+        KMessageBox::detailedError(this, i18nc("@info", "Failed to install GRUB."), authErrorText(installJob));
+        return;
     }
 
     accept();

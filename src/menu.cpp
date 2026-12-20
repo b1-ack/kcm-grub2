@@ -65,9 +65,69 @@ QString code(const QJsonObject &item)
 bool validLayout(const QByteArray &bytes)
 {
     if (bytes.isEmpty()) return true;
+    if (bytes.size() > 4 * 1024 * 1024) return false;
     const auto doc = QJsonDocument::fromJson(bytes).object();
-    return bytes.size() <= 4 * 1024 * 1024 && doc.value(u"version"_s).toInt() == 1
-        && doc.value(u"items"_s).isArray() && doc.value(u"scripts"_s).isArray();
+    if (doc.value(u"version"_s).toInt() != 1 || !doc.value(u"items"_s).isArray()
+        || !doc.value(u"scripts"_s).isArray()) return false;
+
+    QSet<QString> scripts;
+    for (const auto &value : doc.value(u"scripts"_s).toArray()) {
+        const auto script = value.toObject();
+        const auto name = script.value(u"name"_s).toString();
+        if (name.isEmpty() || name.contains(u'/') || scripts.contains(name)) return false;
+        scripts.insert(name);
+        for (const auto &flag : {u"disabled"_s, u"original"_s, u"unfiltered"_s})
+            if (script.contains(flag) && !script.value(flag).isBool()) return false;
+    }
+    QSet<QString> keys;
+    const auto validItems = [&](auto &self, const QJsonArray &items, int depth) -> bool {
+        if (depth > 32) return false;
+        for (const auto &value : items) {
+            const auto item = value.toObject();
+            const auto key = item.value(u"key"_s).toString();
+            const bool folder = item.contains(u"children"_s);
+            if (keys.contains(key) || key.contains(QChar::Null) || key.contains(u'\n')) return false;
+            keys.insert(key);
+            if (key.startsWith(u"incoming:"_s)) {
+                if (key.size() == 9 || folder) return false;
+            } else if (key.startsWith(u"custom:"_s)) {
+                if (key.size() == 7 || !item.contains(u"rename"_s) || (!folder && !item.contains(u"edit"_s))) return false;
+            } else if (!key.startsWith(folder ? u"submenu:"_s : u"menuentry:"_s)) return false;
+            for (const auto &flag : {u"hidden"_s, u"discard"_s})
+                if (item.contains(flag) && !item.value(flag).isBool()) return false;
+            if (item.contains(u"rename"_s)) {
+                const auto name = item.value(u"rename"_s).toString();
+                if (name.trimmed().isEmpty() || name.contains(u'\n') || name.contains(QChar::Null)) return false;
+            }
+            if (item.contains(u"edit"_s) && (folder || item.value(u"edit"_s).toString().trimmed().isEmpty()
+                || item.value(u"edit"_s).toString().contains(QChar::Null))) return false;
+            if (folder && (!item.value(u"children"_s).isArray()
+                || !self(self, item.value(u"children"_s).toArray(), depth + 1))) return false;
+        }
+        return true;
+    };
+    return validItems(validItems, doc.value(u"items"_s).toArray(), 0);
+}
+
+// Skip quoted options and parameter expansions, including on one-line entries.
+static qsizetype openingBrace(const QString &text, qsizetype start)
+{
+    QChar quoted;
+    for (auto i = start; i < text.size() && text.at(i) != u'\n'; ++i) {
+        const auto c = text.at(i);
+        if (c == u'\\' && quoted != u'\'') {
+            if (++i >= text.size() || text.at(i) == u'\n') return -1;
+        } else if (!quoted.isNull()) {
+            if (quoted == c) quoted = QChar();
+        } else if (c == u'"' || c == u'\'') {
+            quoted = c;
+        } else if (c == u'#' && text.at(i - 1).isSpace()) {
+            return -1;
+        } else if (c == u'{' && text.at(i - 1) != u'$') {
+            return i;
+        }
+    }
+    return -1;
 }
 
 // Ignore quoted braces, escaped characters and comments. Balanced parameter
@@ -111,17 +171,14 @@ struct Parser {
         // grubcfg_proxy emits submenu "Advanced options"{ without a space.
         // A literal brace can still occur inside a quoted or escaped title.
         static const QRegularExpression word(QStringLiteral(R"rx((?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\{}])+)rx"));
-        static const QRegularExpression id(QStringLiteral(R"rx((?:\$menuentry_id_option\s+|--id(?:=|\s+))['"]?([^'"\s{}]+))rx"));
+        static const QRegularExpression id(QStringLiteral(R"rx((?:\$(?:menuentry_id_option|\{menuentry_id_option\})\s+|--id(?:=|\s+))(?:'([^']+)'|"([^"]+)"|([^'"\s{}]+)))rx"));
         qsizetype offset = 0;
         while (offset < text.size()) {
             const auto match = start.match(text, offset);
             if (!match.hasMatch()) break;
             const auto name = word.match(text, match.capturedEnd(), QRegularExpression::NormalMatch, QRegularExpression::AnchorAtOffsetMatchOption);
-            const auto endLine = text.indexOf(u'\n', match.capturedEnd());
-            const auto open = text.lastIndexOf(u'{', endLine < 0 ? -1 : endLine);
-            const auto first = text.indexOf(u'{',name.capturedEnd());
-            const auto brace = first > 0 && text.at(first-1)!=u'$' ? first : open;
-            if (!name.hasMatch() || brace < name.capturedEnd() || (endLine >= 0 && brace > endLine)) {
+            const auto brace = name.hasMatch() ? openingBrace(text, name.capturedEnd()) : -1;
+            if (brace < 0) {
                 error = u"Unsupported GRUB header: "_s + text.mid(match.capturedStart(), 100);
                 return {};
             }
@@ -131,7 +188,8 @@ struct Parser {
                 return {};
             }
             const auto options = text.mid(name.capturedEnd(), brace - name.capturedEnd());
-            const auto identifier = id.match(options).captured(1);
+            const auto idMatch = id.match(options);
+            const auto identifier = idMatch.hasMatch() ? idMatch.captured(idMatch.lastCapturedIndex()) : QString();
             const auto label = unquoteWord(name.captured());
             const bool folder = match.captured(1) == u"submenu"_s;
             const QString base = match.captured(1) + u":"_s + (identifier.isEmpty() ? script + u":"_s + label : identifier);

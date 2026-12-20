@@ -158,9 +158,9 @@ void KCMGRUB2::manageFont()
         if (!ok) return;
         font.setFileName(temp.filePath(u"font.pf2"_s));
         QProcess proc;
-        proc.start(u"grub-mkfont"_s,{u"-s"_s,QString::number(size),u"-o"_s,font.fileName(),path});
+        proc.start(grubTool(u"mkfont"_s),{u"-s"_s,QString::number(size),u"-o"_s,font.fileName(),path});
         if (!proc.waitForFinished() || proc.exitCode()!=0 || proc.exitStatus()!=QProcess::NormalExit) {
-            QMessageBox::warning(widget(),u"grub-mkfont"_s,proc.error()==QProcess::UnknownError?QString::fromLocal8Bit(proc.readAllStandardError()):proc.errorString());
+            QMessageBox::warning(widget(),grubTool(u"mkfont"_s),proc.error()==QProcess::UnknownError?QString::fromLocal8Bit(proc.readAllStandardError()):proc.errorString());
             return;
         }
     }

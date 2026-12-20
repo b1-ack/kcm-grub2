@@ -21,6 +21,14 @@ inline const QString & grubMkconfigExePath()
     static const QString str = QFile::decodeName("@GRUB_MKCONFIG_EXE@");
     return str;
 }
+inline QString grubTool(const QString &suffix)
+{
+    if (grubMkconfigExePath().endsWith(QLatin1String("burg-mkconfig")))
+        return QStringLiteral("burg-") + suffix;
+    const auto prefix = grubMkconfigExePath().endsWith(QLatin1String("grub2-mkconfig"))
+        ? QStringLiteral("grub2-") : QStringLiteral("grub-");
+    return prefix + suffix;
+}
 inline const QString & grubProbeExePath()
 {
     static const QString str = QFile::decodeName("@GRUB_PROBE_EXE@");

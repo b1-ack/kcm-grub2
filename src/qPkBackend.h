@@ -20,6 +20,7 @@
 
 //Qt
 #include <QStringList>
+#include <QHash>
 
 //PackageKit
 #include <PackageKit/Transaction>
@@ -40,15 +41,11 @@ Q_SIGNALS:
     void finished(bool success);
     void progress(const QString &status, int percentage);
 private Q_SLOTS:
-    void slotFinished(PackageKit::Transaction::Exit status, uint runtime);
-    void slotPackage(PackageKit::Transaction::Info info, const QString &packageId, const QString &summary);
     void slotUpdateProgress();
 private:
-    bool packageExists(const QString &packageName);
-
     PackageKit::Transaction *m_t;
-    PackageKit::Transaction::Exit m_status;
-    QString m_packageId;
+    QHash<QString, QString> m_owners;
+    QHash<QString, QString> m_splitBinaries;
     QStringList m_remove;
     QStringList m_removeIds;
 };

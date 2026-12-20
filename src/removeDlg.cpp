@@ -23,7 +23,9 @@
 
 //Qt
 #include <QFile>
-#include <QTextStream>
+#include <QSysInfo>
+#include <QFileInfo>
+#include <QSet>
 #include <QTimer>
 #include <QIcon>
 #include <QProgressDialog>
@@ -68,7 +70,8 @@ RemoveDialog::RemoveDialog(const QList<Entry> &entries, QWidget *parent) : QDial
     m_backend = new QPkBackend;
 #endif
 
-    detectCurrentKernelImage();
+    const auto runningRelease = QSysInfo::kernelVersion();
+    QSet<QString> seen;
     QProgressDialog progressDlg(this);
     progressDlg.setWindowTitle(i18nc("@title:window", "Finding Old Entries"));
     progressDlg.setLabelText(i18nc("@info:progress", "Finding Old Entries..."));
@@ -78,17 +81,20 @@ RemoveDialog::RemoveDialog(const QList<Entry> &entries, QWidget *parent) : QDial
     bool found = false;
     for (int i = 0; i < entries.size(); i++) {
         progressDlg.setValue(100. / entries.size() * (i + 1));
-        QString file = entries.at(i).kernel();
-        if (file.isEmpty() || file == m_currentKernelImage) {
+        const auto file = entries.at(i).removableKernel(runningRelease);
+        const QFileInfo image(file);
+        if (file.isEmpty() || seen.contains(file) || !image.isFile() || image.isSymLink()) {
             continue;
         }
+        seen.insert(file);
         QStringList package = m_backend->ownerPackage(file);
         if (package.size() < 2) {
             continue;
         }
-        found = true;
         const QString packageName = package.takeFirst();
         const QString packageVersion = package.takeFirst();
+        if (packageName.contains(runningRelease)) continue;
+        found = true;
         QTreeWidgetItem *item = nullptr;
         for (int j = 0; j < ui->treeWidget->topLevelItemCount(); j++) {
             if (ui->treeWidget->topLevelItem(j)->data(0, Qt::UserRole).toString() == packageName && ui->treeWidget->topLevelItem(j)->data(0, Qt::UserRole + 1).toString() == packageVersion) {
@@ -101,7 +107,7 @@ RemoveDialog::RemoveDialog(const QList<Entry> &entries, QWidget *parent) : QDial
             item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
             item->setData(0, Qt::UserRole, packageName);
             item->setData(0, Qt::UserRole + 1, packageVersion);
-            item->setCheckState(0, Qt::Checked);
+            item->setCheckState(0, Qt::Unchecked);
             ui->treeWidget->addTopLevelItem(item);
         }
         item->addChild(new QTreeWidgetItem(QStringList(entries.at(i).prettyTitle())));
@@ -111,7 +117,6 @@ RemoveDialog::RemoveDialog(const QList<Entry> &entries, QWidget *parent) : QDial
         ui->treeWidget->resizeColumnToContents(0);
         ui->treeWidget->setMinimumWidth(ui->treeWidget->columnWidth(0) + ui->treeWidget->sizeHintForRow(0));
         connect(ui->treeWidget, &QTreeWidget::itemChanged, this, &RemoveDialog::slotItemChanged);
-        m_okButton->setEnabled(true);
     } else {
         KMessageBox::information(this, i18nc("@info", "No removable entries were found."));
         QTimer::singleShot(0, this, &QDialog::reject);
@@ -124,15 +129,25 @@ RemoveDialog::~RemoveDialog()
 }
 void RemoveDialog::slotAccepted()
 {
+    if (m_removing) return;
     for (int i = 0; i < ui->treeWidget->topLevelItemCount(); i++) {
         if (ui->treeWidget->topLevelItem(i)->checkState(0) == Qt::Checked) {
             QString packageName = ui->treeWidget->topLevelItem(i)->data(0, Qt::UserRole).toString();
             m_backend->markForRemoval(packageName);
-            if (ui->checkBox_headers->isChecked()) {
-                packageName.replace(QLatin1String("image"), QLatin1String("headers"));
+            if (!m_backend->markedForRemoval().contains(packageName)) {
+                m_backend->undoChanges();
+                KMessageBox::error(this, i18nc("@info", "Package removal failed."));
+                return;
+            }
+            if (ui->checkBox_headers->isChecked() && packageName.startsWith(QLatin1String("linux-image-"))) {
+                packageName.replace(0, 12, QStringLiteral("linux-headers-"));
                 m_backend->markForRemoval(packageName);
             }
         }
+    }
+    if (m_backend->markedForRemoval().isEmpty()) {
+        KMessageBox::error(this, i18nc("@info", "No removable entries were found."));
+        return;
     }
     if (KMessageBox::questionTwoActionsList(this, i18nc("@info", "Are you sure you want to remove the following packages?"), m_backend->markedForRemoval(), QString(), KStandardGuiItem::remove(), KStandardGuiItem::cancel()) == KMessageBox::PrimaryAction) {
 #if HAVE_QAPT
@@ -142,13 +157,22 @@ void RemoveDialog::slotAccepted()
         connect(m_backend, &QPkBackend::progress, this, &RemoveDialog::slotProgress);
         connect(m_backend, &QPkBackend::finished, this, &RemoveDialog::slotFinished);
 #endif
+        m_removing = true;
+        ui->treeWidget->setEnabled(false);
+        ui->checkBox_headers->setEnabled(false);
+        m_okButton->setEnabled(false);
+        slotProgress(i18nc("@title:window", "Removing Old Entries"), 0);
         m_backend->removePackages();
     } else {
         m_backend->undoChanges();
     }
-
-    accept();
 }
+
+void RemoveDialog::reject()
+{
+    if (!m_removing) QDialog::reject();
+}
+
 void RemoveDialog::slotItemChanged()
 {
     for (int i = 0; i < ui->treeWidget->topLevelItemCount(); i++) {
@@ -165,6 +189,8 @@ void RemoveDialog::slotProgress(const QString &status, int percentage)
         m_progressDlg = new QProgressDialog(this);
         m_progressDlg->setWindowTitle(i18nc("@title:window", "Removing Old Entries"));
         m_progressDlg->setCancelButton(nullptr);
+        m_progressDlg->setAutoClose(false);
+        m_progressDlg->setAutoReset(false);
         m_progressDlg->setModal(true);
         m_progressDlg->show();
     }
@@ -173,25 +199,12 @@ void RemoveDialog::slotProgress(const QString &status, int percentage)
 }
 void RemoveDialog::slotFinished(bool success)
 {
+    m_removing = false;
+    if (m_progressDlg) m_progressDlg->hide();
     if (success) {
         accept();
     } else {
         KMessageBox::error(this, i18nc("@info", "Package removal failed."));
         reject();
-    }
-}
-void RemoveDialog::detectCurrentKernelImage()
-{
-    QFile file(QStringLiteral("/proc/cmdline"));
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        return;
-    }
-
-    const QStringList args = QTextStream(&file).readAll().split(QRegularExpression(QLatin1String("\\s+")));
-    for (const QString &argument : args) {
-        if (argument.startsWith(QLatin1String("BOOT_IMAGE"))) {
-            m_currentKernelImage = argument.section(QLatin1Char('='), 1);
-            return;
-        }
     }
 }

@@ -184,7 +184,7 @@ ActionReply Helper::load(QVariantMap args)
     }
     if (operations.testFlag(MenuFile)) {
         QFile file(grubMenuPath());
-        bool ok = file.open(QIODevice::ReadOnly | QIODevice::Text);
+        bool ok = file.open(QIODevice::ReadOnly);
         reply.addData(QStringLiteral("menuSuccess"), ok);
         if (ok) {
             reply.addData(QStringLiteral("menuContents"), file.readAll());
@@ -195,7 +195,7 @@ ActionReply Helper::load(QVariantMap args)
     }
     if (operations.testFlag(ConfigurationFile)) {
         QFile file(grubConfigPath());
-        bool ok = file.open(QIODevice::ReadOnly | QIODevice::Text);
+        bool ok = file.open(QIODevice::ReadOnly);
         reply.addData(QStringLiteral("configSuccess"), ok);
         if (ok) {
             reply.addData(QStringLiteral("configContents"), file.readAll());
@@ -206,7 +206,7 @@ ActionReply Helper::load(QVariantMap args)
     }
     if (operations.testFlag(EnvironmentFile)) {
         QFile file(grubEnvPath());
-        bool ok = file.open(QIODevice::ReadOnly | QIODevice::Text);
+        bool ok = file.open(QIODevice::ReadOnly);
         reply.addData(QStringLiteral("envSuccess"), ok);
         if (ok) {
             reply.addData(QStringLiteral("envContents"), file.readAll());
@@ -315,15 +315,17 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
         }
         oldPolicy = policyFile.readAll();
         if (baseFile.isOpen()) oldBase = baseFile.readAll();
+        if (policyFile.error() != QFile::NoError || baseFile.error() != QFile::NoError)
+            return failure(i18n("Cannot read the saved menu layout."));
         policyFile.close();
         baseFile.close();
     }
     const bool changeMenu = args.contains(QStringLiteral("layout")) || (restore && !oldPolicy.isEmpty());
-    if (!restore && changeMenu && (BootMenu::digest(oldPolicy) != args.value(QStringLiteral("layoutRevision")).toByteArray()
+    if ((changeMenu || restore) && (BootMenu::digest(oldPolicy) != args.value(QStringLiteral("layoutRevision")).toByteArray()
         || BootMenu::digest(previousMenu) != args.value(QStringLiteral("menuRevision")).toByteArray())) {
         return failure(i18n("GRUB settings changed on disk. Reload before saving."));
     }
-    const auto policy = changeMenu ? args.value(QStringLiteral("layout")).toByteArray() : oldPolicy;
+    const auto policy = restore ? QByteArray() : changeMenu ? args.value(QStringLiteral("layout")).toByteArray() : oldPolicy;
     if (!BootMenu::validLayout(policy)) return failure(i18n("Invalid saved layout"));
     const auto savedEntry = args.value(QStringLiteral("rawDefaultEntry")).toString();
     const auto language = args.value(QStringLiteral("LANGUAGE")).toByteArray();
@@ -343,7 +345,11 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
     bool overrideWritten = false;
     bool envWritten = false;
     QByteArray oldEnv;
+    QFile generated(staging.filePath(QStringLiteral("grub.cfg")));
     const auto rollback = [&](ActionReply error) {
+        // Release partial generator output before allocating rollback files.
+        generated.close();
+        if (staging.isValid()) staging.remove();
         bool restored = true;
         if (policyWritten) restored &= writeOverride(policyPath, oldPolicy);
         if (!oldPolicy.isEmpty() || policyWritten) restored &= writeOverride(basePath, oldBase);
@@ -381,7 +387,7 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
             return rollback(failure(i18n("Cannot change memtest permissions.")));
         }
     }
-    const auto output = staging.filePath(QStringLiteral("grub.cfg"));
+    const auto output = generated.fileName();
     const auto oldLang = qgetenv("LANG");
     if (!language.isEmpty()) {
         qputenv("LANG", QByteArray(language).append(".UTF-8"));
@@ -395,17 +401,19 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
     if (result.failed()) {
         return rollback(result);
     }
-    const auto checker = grubMkconfigExePath().endsWith(QLatin1String("grub2-mkconfig"))
-        ? QStringLiteral("grub2-script-check") : QStringLiteral("grub-script-check");
+    const auto checker = grubTool(QStringLiteral("script-check"));
     auto syntax = executeCommand({checker, output});
     if (syntax.failed()) {
         return rollback(syntax);
     }
-    QFile generated(output);
     if (!generated.open(QIODevice::ReadOnly) || !generated.size()) {
         return rollback(failure(i18n("Cannot read the generated GRUB menu.")));
     }
     const auto menu = generated.readAll();
+    if (generated.error() != QFile::NoError || menu.contains('\0') || !menu.isValidUtf8())
+        return rollback(failure(i18n("Cannot read the generated GRUB menu.")));
+    generated.close();
+    staging.remove();
     if (!policy.isEmpty() && !menu.contains(QByteArray("# kcm-grub2-layout ").append(BootMenu::digest(policy)))) {
         return rollback(failure(i18n("The generator did not apply the menu layout. The previous menu was kept.")));
     }
@@ -422,9 +430,10 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
     }
     const auto theme = changes.value(QStringLiteral("GRUB_THEME")).toString();
     const QRegularExpression themeLine(QStringLiteral("^[ \\t]*set theme=(.+)$"), QRegularExpression::MultilineOption);
-    const auto generatedTheme = themeLine.match(text).captured(1).trimmed();
-    if (!theme.isEmpty() && (!QFileInfo(theme).isFile() || generatedTheme.isEmpty()
-        || !generatedTheme.endsWith(QLatin1Char('/') + QFileInfo(theme).fileName()))) {
+    auto generatedTheme = unquoteWord(themeLine.match(text).captured(1).trimmed());
+    if (generatedTheme.startsWith(QLatin1Char('('))) generatedTheme = generatedTheme.section(QLatin1Char(')'), 1);
+    if (!theme.isEmpty() && (!QFileInfo(theme).isFile() || !generatedTheme.startsWith(QLatin1Char('/'))
+        || !QFileInfo(theme).canonicalFilePath().endsWith(generatedTheme))) {
         return rollback(failure(i18n("GRUB did not load the selected theme. Check the file and gfxterm output.")));
     }
     for (auto it = changes.begin(); it != changes.end(); ++it) {
@@ -450,7 +459,7 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
     }
     previous.close();
     QSaveFile destination(grubMenuPath());
-    if (generated.error() != QFile::NoError || !destination.open(QIODevice::WriteOnly)
+    if (!destination.open(QIODevice::WriteOnly)
         || destination.write(menu) != menu.size()) {
         return rollback(failure(i18n("Cannot write the GRUB menu.")));
     }
@@ -463,12 +472,11 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
         }
         oldEnv = env.readAll();
         if (oldEnv.isEmpty() || env.error() != QFile::NoError || savedEntry.startsWith(QLatin1Char('-'))
-            || savedEntry.contains(QLatin1Char('\n'))) {
+            || savedEntry.contains(QLatin1Char('\n')) || savedEntry.contains(QChar::Null)) {
             return rollback(failure(i18n("Invalid GRUB settings.")));
         }
         env.close();
-        const auto edit = grubMkconfigExePath().endsWith(QLatin1String("grub2-mkconfig"))
-            ? QStringLiteral("grub2-editenv") : QStringLiteral("grub-editenv");
+        const auto edit = grubTool(QStringLiteral("editenv"));
         if (updateNext) {
             const auto previousNext = args.value(QStringLiteral("previousNext")).toString();
             const auto actual = QRegularExpression(QStringLiteral("^next_entry=(.*)$"), QRegularExpression::MultilineOption)
@@ -479,7 +487,14 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
             if (!next.isEmpty() && next != actual) {
                 const auto probe = executeCommand({grubProbeExePath(), QStringLiteral("--target=abstraction"), grubEnvPath()});
                 const auto devices = probe.data().value(QStringLiteral("output")).toByteArray();
-                if (probe.failed() || devices.contains("diskfilter") || devices.contains("lvm") || !text.contains(QStringLiteral("next_entry"))) {
+                // GRUB must be able to clear next_entry at boot. A successful
+                // userspace grub-editenv write alone does not establish this.
+                const auto fsProbe = executeCommand({grubProbeExePath(), QStringLiteral("--target=fs"), grubEnvPath()});
+                const auto fs = fsProbe.data().value(QStringLiteral("output")).toByteArray().trimmed();
+                const QRegularExpression clearNext(QStringLiteral(R"(^[ \t]*save_env[ \t]+next_entry(?:[ \t;]|$))"),
+                                                   QRegularExpression::MultilineOption);
+                if (probe.failed() || !devices.trimmed().isEmpty() || fsProbe.failed() || fs.isEmpty()
+                    || fs == "btrfs" || fs == "zfs" || !text.contains(clearNext)) {
                     return rollback(failure(i18n("GRUB may not be able to clear the next boot entry on this device.")));
                 }
                 if (!BootMenu::hasEntry(BootMenu::parse(text).items,next)) {

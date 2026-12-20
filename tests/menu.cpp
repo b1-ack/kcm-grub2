@@ -34,6 +34,14 @@ static void archiveFixture(const QString &path,const char *member)
 int main(int argc,char **argv)
 {
     QCoreApplication app(argc,argv);
+    CHECK(!validLayout(R"({"version":1,"items":[{"key":"submenu:test:0","children":false}],"scripts":[]})"));
+    CHECK(!validLayout(R"({"version":1,"items":[],"scripts":[{"name":"10_linux","disabled":"false"}]})"));
+    CHECK(!validLayout(R"({"version":1,"items":[{"key":"custom:a","rename":"abc"}],"scripts":[]})"));
+    CHECK(validLayout(R"({"version":1,"items":[{"key":"custom:a","rename":"abc","edit":"true"}],"scripts":[]})"));
+    const auto single = parse(u"menuentry 'Kernel' --class '{test}' ${menuentry_id_option} 'id with spaces' { echo ${root}; }"_s);
+    CHECK(single.error.isEmpty() && hasEntry(single.items, u"id with spaces"_s));
+    CHECK(code(single.items.first().toObject()).trimmed() == u"echo ${root};"_s);
+    CHECK(!parse(u"menuentry 'Unfinished' # { }"_s).error.isEmpty());
     const auto proxy = parse(QStringLiteral(R"(### BEGIN /etc/grub.d/31_linux_proxy ###
 submenu "Advanced options"{
 menuentry "B1ackOS GNU/Linux" --class b1ack $menuentry_id_option 'linux' {
@@ -49,6 +57,29 @@ menuentry 'Rescue {kernel}' --id=rescue{
     CHECK(hasEntry(proxy.items,u"Advanced options>linux"_s));
     CHECK(hasEntry(proxy.items,u"Advanced options>rescue"_s));
     CHECK(hasEntry(proxy.items,u"Advanced options>Rescue {kernel}"_s));
+    const auto dualBoot = parse(uR"(### BEGIN /etc/grub.d/10_linux ###
+menuentry 'B1ackOS' --id b1ack {
+ linux /vmlinuz-7.3.7+deb14-amd64
+}
+### END /etc/grub.d/10_linux ###
+### BEGIN /etc/grub.d/30_os-prober ###
+menuentry 'Windows Boot Manager (on /dev/sdb1)' --class windows $menuentry_id_option 'osprober-efi-ABCD-1234' {
+ search --no-floppy --fs-uuid --set=root ABCD-1234
+ chainloader /EFI/Microsoft/Boot/bootmgfw.efi
+}
+### END /etc/grub.d/30_os-prober ###
+)"_s);
+    CHECK(dualBoot.error.isEmpty() && dualBoot.items.size() == 2);
+    auto order = rules(dualBoot.items);
+    auto windows = order.takeAt(1).toObject();
+    windows.insert(u"rename"_s, u"Windows 11"_s);
+    order.prepend(windows);
+    QString dualError;
+    const auto reordered = render(dualBoot, merge(dualBoot.items, order, dualError), dualError);
+    CHECK(dualError.isEmpty() && reordered.contains(u"Windows 11"_s));
+    CHECK(reordered.indexOf(u"Windows 11"_s) < reordered.indexOf(u"B1ackOS"_s));
+    CHECK(reordered.count(u"chainloader /EFI/Microsoft/Boot/bootmgfw.efi"_s) == 1);
+    CHECK(hasEntry(parse(reordered).items, u"osprober-efi-ABCD-1234"_s));
     CHECK(!parse(u"submenu \"Broken\"\nmenuentry 'Next' { true; }"_s).error.isEmpty());
     const auto source = QStringLiteral(R"(### BEGIN /etc/grub.d/10_linux ###
 set default=0

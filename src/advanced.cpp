@@ -2,6 +2,7 @@
 #include "kcm_grub2.h"
 #include "config.h"
 #include "entry.h"
+#include "menu.h"
 #include "assets.h"
 #include <QBuffer>
 #include "ui_kcm_grub2.h"
@@ -16,7 +17,6 @@
 #include <QInputDialog>
 #include <QPushButton>
 #include <QPlainTextEdit>
-#include <QProcess>
 #include <QScrollArea>
 #include <utility>
 
@@ -309,20 +309,11 @@ void KCMGRUB2::setupDiagnostics()
     };
     connect(selector, &QComboBox::currentIndexChanged, this, m_refreshDiagnostics);
     connect(check, &QPushButton::clicked, this, [this] {
-        QProcess process;
-        process.setProcessChannelMode(QProcess::MergedChannels);
-        process.start(grubMkconfigExePath().endsWith(QLatin1String("grub2-mkconfig"))
-                          ? QStringLiteral("grub2-script-check") : QStringLiteral("grub-script-check"), {});
-        if (!process.waitForStarted()) {
-            KMessageBox::error(widget(), process.errorString());
-            return;
-        }
-        process.write(m_menuText.toUtf8());
-        process.closeWriteChannel();
-        if (process.waitForFinished(10000) && process.exitStatus() == QProcess::NormalExit && !process.exitCode()) {
+        const auto error = BootMenu::validate(m_menuText, grubTool(QStringLiteral("script-check")));
+        if (error.isEmpty()) {
             KMessageBox::information(widget(), i18n("No syntax errors in the loaded grub.cfg."));
         } else {
-            KMessageBox::detailedError(widget(), i18n("Could not validate grub.cfg."), QString::fromUtf8(process.readAll()));
+            KMessageBox::detailedError(widget(), i18n("Could not validate grub.cfg."), error);
         }
     });
 }
