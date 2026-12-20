@@ -286,6 +286,15 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
             return failure(i18n("Invalid GRUB settings."));
         fragments = edits.object();
     }
+    const auto renames = QJsonDocument::fromJson(args.value(QStringLiteral("renames")).toByteArray()).object();
+    QSet<QString> targets;
+    for (auto it = renames.begin(); it != renames.end(); ++it) {
+        const auto target = it.value().toString();
+        if (!fragments.value(it.key()).isNull() || !fragments.value(target).isString()
+            || settings.fragments.contains(target) || targets.contains(target))
+            return failure(i18n("Invalid GRUB settings."));
+        targets.insert(target);
+    }
     if (restore) {
         if (!backup.open(QIODevice::ReadOnly)) {
             return failure(i18n("Cannot read the original GRUB configuration."));
@@ -298,7 +307,7 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
         if (!document.isObject() || !settings.render(changes, contents, dropIn)) {
             return failure(i18n("Invalid GRUB settings."));
         }
-        if (!backup.exists() && !file.copy(backup.fileName())) {
+        if (fragments.isEmpty() && !backup.exists() && !file.copy(backup.fileName())) {
             return failure(file.errorString());
         }
     }
@@ -343,10 +352,46 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
     if (!staging.isValid()) {
         return failure(staging.errorString());
     }
+    QStringList generator{grubMkconfigExePath()};
+    // Debian's grub-mkconfig has no command-line option for a defaults directory.
+    // Redirect only its defaults reads, leaving /etc/grub.d and the tools intact.
+    if (!fragments.isEmpty()) {
+        QFile program(grubMkconfigExePath());
+        if (!program.open(QIODevice::ReadOnly)) return failure(program.errorString());
+        auto script = program.readAll();
+        const QByteArray prefix = "${sysconfdir}/default/grub";
+        if (program.error() != QFile::NoError || !script.startsWith("#!") || script.contains('\0')
+            || !script.contains(QByteArray(prefix + ".d/*.cfg")) || !script.contains(QByteArray(". " + prefix + "\n")))
+            return failure(i18n("This version of grub-mkconfig cannot check a temporary configuration. No files were saved."));
+        const auto draft = staging.filePath(QStringLiteral("grub"));
+        const auto copy = staging.filePath(QStringLiteral("grub-mkconfig"));
+        const QDir drafts(draft + QStringLiteral(".d"));
+        if (!QDir().mkdir(drafts.path()) || !replaceFile(draft, contents))
+            return failure(i18n("Cannot write the GRUB configuration."));
+        auto proposed = settings.fragments;
+        for (auto it = fragments.begin(); it != fragments.end(); ++it) {
+            if (it.value().isNull()) proposed.remove(it.key());
+            else proposed.insert(it.key(), it.value());
+        }
+        const auto managed = QFileInfo(settings.overridePath).fileName();
+        if (dropIn.isEmpty()) proposed.remove(managed);
+        else proposed.insert(managed, QString::fromUtf8(dropIn));
+        for (auto it = proposed.begin(); it != proposed.end(); ++it) {
+            const auto path = drafts.filePath(it.key());
+            if (!replaceFile(path, it.value().toString().toUtf8()))
+                return failure(i18n("Cannot write the GRUB configuration."));
+            auto check = executeCommand({QStringLiteral("/bin/sh"), QStringLiteral("-n"), path});
+            if (check.failed()) return check;
+        }
+        script.replace(prefix, quoteWord(draft).toUtf8());
+        if (!replaceFile(copy, script)) return failure(i18n("Cannot write the GRUB configuration."));
+        generator = {QStringLiteral("/bin/sh"), copy};
+    }
     Assets::Transaction assets;
     const auto assetError = assets.apply(QFileInfo(grubMenuPath()).dir().filePath(QStringLiteral("themes")), args.value(QStringLiteral("assets")).toByteArray());
     if (!assetError.isEmpty()) return failure(i18n("Cannot update theme or font: %1", assetError));
-    if (changeMain && !replaceFile(grubConfigPath(), contents)) {
+    bool mainWritten = fragments.isEmpty() && changeMain;
+    if (mainWritten && !replaceFile(grubConfigPath(), contents)) {
         return failure(i18n("Cannot write the GRUB configuration."));
     }
     const QDir directory = QFileInfo(settings.overridePath).dir();
@@ -365,7 +410,7 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
         bool restored = true;
         if (policyWritten) restored &= writeOverride(policyPath, oldPolicy);
         if (!oldPolicy.isEmpty() || policyWritten) restored &= writeOverride(basePath, oldBase);
-        if (changeMain) {
+        if (mainWritten) {
             restored &= replaceFile(grubConfigPath(), original);
         }
         if (overrideWritten) {
@@ -392,35 +437,11 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
         }
         return error;
     };
-    if (!fragments.isEmpty()) {
-        const auto failed = [&] { return rollback(failure(i18n("Cannot write the GRUB configuration."))); };
-        if (QFileInfo(directory.path()).isSymLink()) return failed();
-        if (!directory.exists()) {
-            if (!QDir().mkdir(directory.path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ReadGroup | QFile::ExeGroup | QFile::ReadOther | QFile::ExeOther)) return failed();
-            createdDirectory = true;
-        }
-        const QFileInfo parent(directory.path());
-        if (!parent.isDir() || parent.ownerId() != geteuid() || (parent.permissions() & (QFile::WriteGroup | QFile::WriteOther)))
-            return failed();
-        for (auto it = fragments.begin(); it != fragments.end(); ++it) {
-            const auto name = it.key();
-            const auto path = directory.filePath(name);
-            const QFileInfo info(path);
-            if (info.isSymLink() || info.exists() != settings.fragments.contains(name)) return failed();
-            if (info.exists()) {
-                if (!info.isFile() || info.ownerId() != geteuid() || (info.permissions() & (QFile::WriteGroup | QFile::WriteOther))) return failed();
-                permissionsBefore.insert(name, info.permissions());
-            }
-            if (it.value().isNull() ? !QFile::remove(path) : !replaceFile(path, it.value().toString().toUtf8()))
-                return failed();
-            written.append(name);
-        }
-    }
     if (changeMenu) {
         if (!writeOverride(policyPath, policy)) return rollback(failure(i18n("Cannot write the menu layout.")));
         policyWritten = true;
     }
-    if (changeOverride) {
+    if (fragments.isEmpty() && changeOverride) {
         if (!writeOverride(settings.overridePath, dropIn)) {
             return rollback(failure(i18n("Cannot write the GRUB configuration.")));
         }
@@ -438,13 +459,18 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
     if (!language.isEmpty()) {
         qputenv("LANG", QByteArray(language).append(".UTF-8"));
     }
-    auto result = executeCommand({grubMkconfigExePath(), QStringLiteral("-o"), output});
+    generator << QStringLiteral("-o") << output;
+    auto result = executeCommand(generator);
     if (oldLang.isNull()) {
         qunsetenv("LANG");
     } else {
         qputenv("LANG", oldLang);
     }
     if (result.failed()) {
+        if (!fragments.isEmpty()) {
+            result.setErrorDescription(i18n("GRUB generation failed. Pending files: %1", fragments.keys().join(QStringLiteral(", ")))
+                                       + QLatin1Char('\n') + result.errorDescription());
+        }
         return rollback(result);
     }
     const auto checker = grubTool(QStringLiteral("script-check"));
@@ -562,6 +588,56 @@ ActionReply Helper::apply(const QVariantMap &args, bool restore)
             if (nextResult.failed()) {
                 return rollback(nextResult);
             }
+        }
+    }
+    if (!fragments.isEmpty()) {
+        const auto failed = [&] { return rollback(failure(i18n("Cannot write the GRUB configuration."))); };
+        QFile current(grubConfigPath());
+        if (!current.open(QIODevice::ReadOnly) || current.readAll() != original || current.error() != QFile::NoError
+            || GrubSettings::load(grubConfigPath(), settings.source).revision != settings.revision)
+            return rollback(failure(i18n("GRUB settings changed on disk. Reload before saving.")));
+        if (!backup.exists() && !file.copy(backup.fileName())) return failed();
+        if (changeMain) {
+            if (!replaceFile(grubConfigPath(), contents)) return failed();
+            mainWritten = true;
+        }
+        if (QFileInfo(directory.path()).isSymLink()) return failed();
+        if (!directory.exists()) {
+            if (!QDir().mkdir(directory.path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ReadGroup | QFile::ExeGroup | QFile::ReadOther | QFile::ExeOther)) return failed();
+            createdDirectory = true;
+        }
+        const QFileInfo parent(directory.path());
+        if (!parent.isDir() || parent.ownerId() != geteuid() || (parent.permissions() & (QFile::WriteGroup | QFile::WriteOther)))
+            return failed();
+        for (auto it = fragments.begin(); it != fragments.end(); ++it) {
+            const auto name = it.key();
+            const auto path = directory.filePath(name);
+            const QFileInfo info(path);
+            if (info.isSymLink() || info.exists() != settings.fragments.contains(name)) return failed();
+            if (info.exists()) {
+                if (!info.isFile() || info.ownerId() != geteuid() || (info.permissions() & (QFile::WriteGroup | QFile::WriteOther))) return failed();
+                permissionsBefore.insert(name, info.permissions());
+            }
+        }
+        for (auto it = renames.begin(); it != renames.end(); ++it) {
+            const auto target = it.value().toString();
+            const auto path = directory.filePath(target);
+            if (!QFile::rename(directory.filePath(it.key()), path)) return failed();
+            written << target << it.key();
+            if (settings.fragments.value(it.key()) != fragments.value(target)
+                && !replaceFile(path, fragments.value(target).toString().toUtf8())) return failed();
+        }
+        for (auto it = fragments.begin(); it != fragments.end(); ++it) {
+            const auto name = it.key();
+            if (targets.contains(name) || renames.contains(name)) continue;
+            const auto path = directory.filePath(name);
+            if (it.value().isNull() ? !QFile::remove(path) : !replaceFile(path, it.value().toString().toUtf8()))
+                return failed();
+            written.append(name);
+        }
+        if (changeOverride) {
+            if (!writeOverride(settings.overridePath, dropIn)) return failed();
+            overrideWritten = true;
         }
     }
     if (!destination.commit()) {

@@ -41,7 +41,8 @@ struct GrubSettings {
     QStringList files;
     QJsonObject fragments;
     static bool editableFragment(const QString &name);
-    static int invalidFragmentLine(const QString &text);
+    enum class FragmentIssue { None, Assignment, Timeout, Style };
+    static int invalidFragmentLine(const QString &text, FragmentIssue *issue = nullptr);
     bool validFragments(const QJsonObject &edits, const QJsonObject &changes) const;
     QString errorPath;
 

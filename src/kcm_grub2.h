@@ -134,6 +134,7 @@ private:
     void setupAdvanced();
     void setupFragments();
     QJsonObject m_fragmentEdits;
+    QJsonObject m_fragmentRenames;
     std::function<void()> m_resetFragments;
     void openEnvironment();
     void discoverSystems();

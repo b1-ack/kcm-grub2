@@ -54,6 +54,17 @@ TEST
 chmod +x scripts/10_linux scripts/35_uefi
 cat >mkconfig <<'TEST'
 #!/bin/sh
+sysconfdir="$PWD"
+if test -f ${sysconfdir}/default/grub ; then
+  . ${sysconfdir}/default/grub
+fi
+for x in ${sysconfdir}/default/grub.d/*.cfg ; do
+  if [ -e "$x" ]; then . "$x"; fi
+done
+if [ "$GRUB_RECORDFAIL_TIMEOUT" = 7 ]; then
+    test ! -e grub.d/90-local.cfg && test -e grub.d/eac.cfg && grep -q 'quiet splash' grub.d/77plymouth.cfg || exit 42
+    echo checked > draft-checked
+fi
 [ "$1" = -o ] || exit 2
 if [ -s grub.kcm-menu.json ]; then
     exec "$PWD/build/bin/10_menu" > "$2"

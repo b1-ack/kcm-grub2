@@ -38,6 +38,8 @@
 
 // KDE
 #include <KAuth/Action>
+#include <QProcess>
+#include <QTemporaryFile>
 #include "autherror.h"
 #include <KLocalizedString>
 #include <KMessageBox>
@@ -545,14 +547,45 @@ void KCMGRUB2::save()
     }
     const auto changes = m_config.changes(m_settings);
     QStringList details;
+    QJsonObject renames;
+    for (auto it = m_fragmentRenames.constBegin(); it != m_fragmentRenames.constEnd(); ++it) {
+        if (m_fragmentEdits.value(it.value().toString()).isNull() && !m_config.fragments.contains(it.key())) {
+            renames.insert(it.value().toString(), it.key());
+            details << i18n("Rename %1 to %2", it.value().toString(), it.key());
+        }
+    }
     for (auto it = m_fragmentEdits.constBegin(); it != m_fragmentEdits.constEnd(); ++it) {
-        const int line = GrubSettings::invalidFragmentLine(it.value().toString());
+        if (it.value().isNull() && renames.contains(it.key())) continue;
+        if (it.value().isString()) {
+            QTemporaryFile draft;
+            const auto bytes = it.value().toString().toUtf8();
+            if (!draft.open() || draft.write(bytes) != bytes.size() || !draft.flush()) {
+                KMessageBox::error(widget(), draft.errorString());
+                return;
+            }
+            QProcess shell;
+            shell.start(QStringLiteral("/bin/sh"), {QStringLiteral("-n"), draft.fileName()});
+            if (!shell.waitForFinished() || shell.exitStatus() != QProcess::NormalExit || shell.exitCode()) {
+                auto reason = QString::fromLocal8Bit(shell.readAllStandardError()).trimmed();
+                reason.replace(draft.fileName(), it.key());
+                KMessageBox::error(widget(), i18n("Cannot validate %1: %2", it.key(), reason.isEmpty() ? shell.errorString() : reason));
+                return;
+            }
+        }
+        using Issue = GrubSettings::FragmentIssue;
+        Issue issue = Issue::None;
+        const int line = GrubSettings::invalidFragmentLine(it.value().toString(), &issue);
         if (line) {
-            KMessageBox::error(widget(), i18n("Invalid assignment in %1 on line %2.", it.key(), line));
+            const auto reason = issue == Issue::Timeout ? i18n("The timeout must be an integer greater than or equal to -1.")
+                : issue == Issue::Style ? i18n("The timeout style must be menu, hidden or countdown.")
+                : i18n("Use GRUB_* or LANGUAGE assignments and comments only. Quote values containing spaces. Shell commands are not allowed.");
+            KMessageBox::error(widget(), i18n("Invalid assignment in %1 on line %2.", it.key(), line) + QLatin1Char('\n') + reason);
             return;
         }
+        if (renames.contains(m_fragmentRenames.value(it.key()).toString())
+            && m_config.fragments.value(m_fragmentRenames.value(it.key()).toString()) == it.value()) continue;
         details << (it.value().isNull() ? i18n("Remove %1", it.key())
-            : m_config.fragments.contains(it.key()) ? i18n("Edit %1", it.key()) : i18n("Create %1", it.key()));
+            : (m_config.fragments.contains(it.key()) || m_fragmentRenames.contains(it.key())) ? i18n("Edit %1", it.key()) : i18n("Create %1", it.key()));
     }
     if (!m_config.validFragments(m_fragmentEdits, changes)) {
         KMessageBox::error(widget(), i18n("The same variable is being edited in a file and in the form. Apply these changes separately."));
@@ -618,6 +651,8 @@ void KCMGRUB2::save()
     }
     if (!m_assets.isEmpty()) saveAction.addArgument(QStringLiteral("assets"), QJsonDocument(m_assets).toJson(QJsonDocument::Compact));
     saveAction.setHelperId(QStringLiteral("org.kde.kcontrol.kcmgrub2"));
+    if (!renames.isEmpty())
+        saveAction.addArgument(QStringLiteral("renames"), QJsonDocument(renames).toJson(QJsonDocument::Compact));
     if (!m_fragmentEdits.isEmpty())
         saveAction.addArgument(QStringLiteral("fragments"), QJsonDocument(m_fragmentEdits).toJson(QJsonDocument::Compact));
     saveAction.addArgument(QStringLiteral("changes"), QJsonDocument(changes).toJson(QJsonDocument::Compact));

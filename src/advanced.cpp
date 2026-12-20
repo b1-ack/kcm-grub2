@@ -334,7 +334,10 @@ void KCMGRUB2::setupFragments()
     files->setAccessibleName(i18n("Configuration file"));
     auto *create = new QPushButton(QIcon::fromTheme(QStringLiteral("document-new")), i18n("New file…"));
     auto *remove = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")), i18n("Delete file"));
+    auto *rename = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-rename")), i18n("Rename"));
+    rename->setObjectName(QStringLiteral("renameFragment"));
     bar->addWidget(files, 1);
+    bar->addWidget(rename);
     bar->addWidget(create);
     bar->addWidget(remove);
     layout->addLayout(bar);
@@ -350,7 +353,7 @@ void KCMGRUB2::setupFragments()
     layout->addWidget(status);
     ui->tabwidget->addTab(page, QStringLiteral("grub.d"));
 
-    const auto display = [this, files, editor, remove, status] {
+    const auto display = [this, files, editor, remove, rename, status] {
         const auto name = files->currentData().toString();
         const bool writable = GrubSettings::editableFragment(name) && m_config.errorPath.isEmpty()
             && !QFileInfo(QFileInfo(m_config.overridePath).dir().filePath(name)).isSymLink();
@@ -359,11 +362,13 @@ void KCMGRUB2::setupFragments()
             ? m_config.fragments.value(name).toString() : m_fragmentEdits.value(name).toString());
         editor->setReadOnly(!writable);
         remove->setEnabled(writable);
+        rename->setEnabled(writable);
         status->setText(name.isEmpty() ? i18n("No configuration files.") : writable ? QString() : i18n("This file is read-only."));
     };
     connect(files, &QComboBox::currentIndexChanged, this, display);
     m_resetFragments = [this, files, create, display] {
         m_fragmentEdits = {};
+        m_fragmentRenames = {};
         const QSignalBlocker blocked(files);
         files->clear();
         for (const auto &name : m_config.files) files->addItem(name, name);
@@ -378,22 +383,40 @@ void KCMGRUB2::setupFragments()
         files->setItemText(files->currentIndex(), name + (m_fragmentEdits.contains(name) ? QStringLiteral(" *") : QString()));
         markAsChanged();
     });
-    connect(create, &QPushButton::clicked, this, [this, files, editor] {
-        auto name = QInputDialog::getText(widget(), i18n("New file…"), i18n("File name (e.g. 90-local.cfg)")).trimmed();
+    const auto chooseName = [this, files, editor](bool renaming) {
+        const auto old = renaming ? files->currentData().toString() : QString();
+        auto name = QInputDialog::getText(widget(), renaming ? i18n("Rename") : i18n("New file…"),
+                                          i18n("File name (e.g. 90-local.cfg)"), QLineEdit::Normal, old).trimmed();
         if (name.isEmpty()) return;
         if (!name.endsWith(QLatin1String(".cfg"))) name += QStringLiteral(".cfg");
+        if (name == old) return;
         if (!GrubSettings::editableFragment(name) || files->findData(name) >= 0) {
             KMessageBox::error(widget(), i18n("Invalid, reserved or duplicate file name."));
             return;
         }
-        m_fragmentEdits.insert(name, QStringLiteral(""));
-        files->addItem(name + QStringLiteral(" *"), name);
-        files->setCurrentIndex(files->count() - 1);
+        if (renaming) {
+            const auto source = m_fragmentRenames.take(old).toString(old);
+            const auto text = m_fragmentEdits.contains(old) ? m_fragmentEdits.take(old) : m_config.fragments.value(old);
+            if (m_config.fragments.contains(old)) m_fragmentEdits.insert(old, QJsonValue::Null);
+            if (m_config.fragments.contains(source) && source != name) m_fragmentRenames.insert(name, source);
+            if (text == m_config.fragments.value(name)) m_fragmentEdits.remove(name);
+            else m_fragmentEdits.insert(name, text);
+            const int index = files->currentIndex();
+            files->setItemData(index, name);
+            files->setItemText(index, name + (m_fragmentEdits.contains(name) ? QStringLiteral(" *") : QString()));
+        } else {
+            m_fragmentEdits.insert(name, QStringLiteral(""));
+            files->addItem(name + QStringLiteral(" *"), name);
+            files->setCurrentIndex(files->count() - 1);
+        }
         editor->setFocus();
         markAsChanged();
-    });
+    };
+    connect(create, &QPushButton::clicked, this, [chooseName] { chooseName(false); });
+    connect(rename, &QPushButton::clicked, this, [chooseName] { chooseName(true); });
     connect(remove, &QPushButton::clicked, this, [this, files] {
         const auto name = files->currentData().toString();
+        m_fragmentRenames.remove(name);
         if (m_config.fragments.contains(name)) m_fragmentEdits.insert(name, QJsonValue::Null);
         else m_fragmentEdits.remove(name);
         files->removeItem(files->currentIndex());

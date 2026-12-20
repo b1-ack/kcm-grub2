@@ -1855,3 +1855,27 @@ msgstr "Одна и та же переменная редактируется в
 
 msgid "Apply or discard pending grub.d changes before regenerating the menu."
 msgstr "Перед пересозданием меню примените или отклоните изменения на вкладке grub.d."
+
+#, kde-format
+msgid "Rename %1 to %2"
+msgstr "Переименовать %1 в %2"
+
+#, kde-format
+msgid "Cannot validate %1: %2"
+msgstr "Ошибка проверки %1: %2"
+
+msgid "Use GRUB_* or LANGUAGE assignments and comments only. Quote values containing spaces. Shell commands are not allowed."
+msgstr "Разрешены только присваивания переменным GRUB_* и LANGUAGE и комментарии. Заключите значения с пробелами в кавычки. Команды оболочки запрещены."
+
+msgid "This version of grub-mkconfig cannot check a temporary configuration. No files were saved."
+msgstr "Эта версия grub-mkconfig не поддерживает проверку временной конфигурации. Файлы не сохранены."
+
+#, kde-format
+msgid "GRUB generation failed. Pending files: %1"
+msgstr "Не удалось создать меню GRUB. Файлы с несохранёнными изменениями: %1"
+
+msgid "The timeout must be an integer greater than or equal to -1."
+msgstr "Время ожидания должно быть целым числом не меньше −1."
+
+msgid "The timeout style must be menu, hidden or countdown."
+msgstr "Допустимые режимы ожидания — menu, hidden или countdown."

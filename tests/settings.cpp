@@ -82,6 +82,11 @@ int main()
                              QStringLiteral("GRUB_TIMEOUT=5; command"), QStringLiteral("GRUB_DEFAULT=`command`")}) {
         if (GrubSettings::invalidFragmentLine(QStringLiteral("# test\n") + line) != 2) return 22;
     }
+    GrubSettings::FragmentIssue issue;
+    if (GrubSettings::invalidFragmentLine(QStringLiteral("# test\nGRUB_TIMEOUT=oops"), &issue) != 2
+        || issue != GrubSettings::FragmentIssue::Timeout
+        || GrubSettings::invalidFragmentLine(QStringLiteral("GRUB_TIMEOUT_STYLE=bad"), &issue) != 1
+        || issue != GrubSettings::FragmentIssue::Style) return 23;
     QByteArray main, local;
     auto changed = config.values;
     changed[QStringLiteral("GRUB_TIMEOUT")] = QStringLiteral("0");

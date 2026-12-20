@@ -188,15 +188,43 @@ bool GrubSettings::editableFragment(const QString &name)
         && name < QLatin1String("zzzz-kcm-grub2.cfg") && name != QLatin1String("09_kcm_grub2_menu.cfg");
 }
 
+using FragmentIssue = GrubSettings::FragmentIssue;
+
+static FragmentIssue valueIssue(const QString &key, const QString &value)
+{
+    if (value.isEmpty()) return FragmentIssue::None;
+    if (key == QLatin1String("GRUB_TIMEOUT") || key == QLatin1String("GRUB_RECORDFAIL_TIMEOUT")
+        || key == QLatin1String("GRUB_TIMEOUT_BUTTON") || key == QLatin1String("GRUB_HIDDEN_TIMEOUT_BUTTON")) {
+        bool ok = false;
+        const auto seconds = value.toInt(&ok);
+        if (!ok || seconds < -1 || QString::number(seconds) != value) return FragmentIssue::Timeout;
+    }
+    if ((key == QLatin1String("GRUB_TIMEOUT_STYLE") || key == QLatin1String("GRUB_TIMEOUT_STYLE_BUTTON"))
+        && value != QLatin1String("hidden") && value != QLatin1String("menu") && value != QLatin1String("countdown"))
+        return FragmentIssue::Style;
+    return FragmentIssue::None;
+}
+
 // grub-mkconfig sources these files as root. Accept data assignments only.
-int GrubSettings::invalidFragmentLine(const QString &text)
+int GrubSettings::invalidFragmentLine(const QString &text, FragmentIssue *issue)
 {
     static const QRegularExpression line(QStringLiteral(
         R"re(^[ \t]*(?:(?:export[ \t]+)?(?:GRUB_[A-Z0-9_]+|LANGUAGE)=(?:'[^']*'|"(?:[^"$`\\]|\\["\\$`]|\$(?:GRUB_[A-Z0-9_]+|\{GRUB_[A-Z0-9_]+\}))*"|[A-Za-z0-9_.,:/=@%+~-]*)(?:[ \t]+|$))?(?:#.*)?\z)re"));
     int number = 0;
     for (const auto &part : text.split(QLatin1Char('\n'))) {
         ++number;
-        if (part.contains(QChar::Null) || !line.match(part).hasMatch()) return number;
+        auto problem = FragmentIssue::None;
+        if (part.contains(QChar::Null) || !line.match(part).hasMatch()) {
+            problem = FragmentIssue::Assignment;
+        } else {
+            const auto match = assignment.match(part);
+            if (match.hasMatch() && !match.captured(3).contains(QLatin1Char('$')))
+                problem = valueIssue(match.captured(2), unquoteWord(match.captured(3)));
+        }
+        if (problem != FragmentIssue::None) {
+            if (issue) *issue = problem;
+            return number;
+        }
     }
     return 0;
 }
@@ -247,18 +275,7 @@ bool GrubSettings::render(const QJsonObject &delta, QByteArray &mainFile, QByteA
             || value.contains(QLatin1Char('\n')) || value.contains(QLatin1Char('\r')) || value.contains(QChar::Null)) {
             return false;
         }
-        if (!value.isEmpty() && (key == QLatin1String("GRUB_TIMEOUT") || key == QLatin1String("GRUB_RECORDFAIL_TIMEOUT")
-            || key == QLatin1String("GRUB_TIMEOUT_BUTTON") || key == QLatin1String("GRUB_HIDDEN_TIMEOUT_BUTTON"))) {
-            bool ok = false;
-            const auto seconds = value.toInt(&ok);
-            if (!ok || seconds < -1 || QString::number(seconds) != value) {
-                return false;
-            }
-        }
-        if (!value.isEmpty() && (key == QLatin1String("GRUB_TIMEOUT_STYLE") || key == QLatin1String("GRUB_TIMEOUT_STYLE_BUTTON"))
-            && value != QLatin1String("hidden") && value != QLatin1String("menu") && value != QLatin1String("countdown")) {
-            return false;
-        }
+        if (valueIssue(key, value) != FragmentIssue::None) return false;
         const auto encoded = quoteWord(value);
         if (origins.value(key).endsWith(QLatin1String(".cfg"))) {
             // Never rewrite vendor files. A literal empty assignment masks a
