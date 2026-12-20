@@ -1,0 +1,22 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: kcm-grub2
+Source: https://github.com/b1acknet/kcm-grub2
+
+Files: *
+Copyright: 2008-2013 Konstantinos Smanis <konstantinos.smanis@gmail.com>
+           2018 Alexander Volkov <a.volkov@rusbitech.ru>
+           KDE contributors and translation teams
+License: GPL-3+
+
+Files: debian/*
+Copyright: 2026 B1ackOS <support@b1ack.net>
+License: GPL-3+
+
+License: GPL-3+
+ This program is free software. You can redistribute it and/or modify it
+ under the terms of the GNU General Public License as published by the
+ Free Software Foundation, either version 3 of the License, or (at your
+ option) any later version.
+ .
+ On Debian systems the complete text of version 3 of the GNU General
+ Public License is available in /usr/share/common-licenses/GPL-3.

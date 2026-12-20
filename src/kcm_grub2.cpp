@@ -19,6 +19,7 @@
 // krazy:excludeall=cpp
 
 // Own
+#include <utility>
 #include "kcm_grub2.h"
 
 // Qt
@@ -44,9 +45,7 @@ using namespace KAuth;
 // Project
 #include "common.h"
 #include "config.h"
-#if HAVE_IMAGEMAGICK
 #include "convertDlg.h"
-#endif
 #include "entry.h"
 #include "installDlg.h"
 #if HAVE_QAPT || HAVE_QPACKAGEKIT
@@ -83,7 +82,6 @@ void KCMGRUB2::defaults()
     KAuth::ExecuteJob *defaultsJob = defaultsAction.execute();
     if (defaultsJob->exec()) {
         load();
-        save();
         KMessageBox::information(widget(), i18nc("@info", "Successfully restored the default values."));
     } else {
         KMessageBox::detailedError(widget(), i18nc("@info", "Failed to restore the default values."), defaultsJob->errorText());
@@ -91,9 +89,38 @@ void KCMGRUB2::defaults()
 }
 void KCMGRUB2::load()
 {
+    m_source = QString();
+    m_settings.clear();
+    m_entries.clear();
+    m_env.clear();
+    m_memtest = m_memtestOn = false;
     readAll();
+    const QDir snippets(grubConfigPath() + QStringLiteral(".d"));
+    QStringList files;
+    for (const auto &name : snippets.entryList({QStringLiteral("*.cfg")}, QDir::Files, QDir::Name)) {
+        QFile snippet(snippets.filePath(name));
+        QStringList keys;
+        if (snippet.open(QIODevice::ReadOnly)) {
+            keys = readSettings(QString::fromUtf8(snippet.readAll())).keys();
+            keys.sort();
+        }
+        files << (keys.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, keys.join(QStringLiteral(", "))));
+    }
+    ui->overrides->setVisible(!files.isEmpty());
+    ui->overrides->setText(i18n("Files in %1 can override these settings: %2", snippets.path(), files.join(QStringLiteral(", "))));
+    for (auto it = m_advanced.cbegin(); it != m_advanced.cend(); ++it) {
+        const auto value = unquoteWord(m_settings.value(it.key()));
+        if (auto *combo = qobject_cast<QComboBox *>(it.value())) {
+            if (combo->findData(value) < 0) {
+                combo->addItem(value, value);
+            }
+            combo->setCurrentIndex(combo->findData(value));
+        } else {
+            qobject_cast<QLineEdit *>(it.value())->setText(value);
+        }
+    }
 
-    QString grubDefault = unquoteWord(m_settings.value(QStringLiteral("GRUB_DEFAULT")));
+    QString grubDefault = unquoteWord(m_settings.value(QStringLiteral("GRUB_DEFAULT"), QStringLiteral("0")));
     if (grubDefault == QLatin1String("saved")) {
         grubDefault = (m_env.value(QStringLiteral("saved_entry")).isEmpty() ? QString(QLatin1Char('0')) : m_env.value(QStringLiteral("saved_entry")));
     }
@@ -115,7 +142,9 @@ void KCMGRUB2::load()
                 maxLvl = entry.level();
             }
             QStandardItem *item = new QStandardItem(prettyTitle);
-            item->setData(entry.fullTitle());
+            if (entry.type() == Entry::Menuentry) {
+                item->setData(entry.fullId());
+            }
             item->setSelectable(entry.type() == Entry::Menuentry);
             ancestors.last()->appendRow(item);
             if (i + 1 < m_entries.size()) {
@@ -132,12 +161,13 @@ void KCMGRUB2::load()
         view->setModel(model);
         view->expandAll();
         ui->combobox_default->setModel(model);
-        ui->combobox_default->setMinimumContentsLength(maxLen + maxLvl * 3);
+        ui->combobox_default->setMinimumContentsLength(qMin(36, maxLen + maxLvl * 3));
 
-        bool numericDefault = QRegularExpression(QRegularExpression::anchoredPattern(QLatin1String("((\\d)+>)*(\\d)+"))).match(grubDefault).hasMatch();
         int entryIndex = -1;
         for (int i = 0; i < m_entries.size(); i++) {
-            if ((numericDefault && m_entries.at(i).fullNumTitle() == grubDefault) || (!numericDefault && m_entries.at(i).fullTitle() == grubDefault)) {
+            const auto &candidate = m_entries.at(i);
+            if (candidate.type() == Entry::Menuentry && (candidate.fullNumTitle() == grubDefault
+                || candidate.fullTitle() == grubDefault || candidate.fullId() == grubDefault)) {
                 entryIndex = i;
                 break;
             }
@@ -156,35 +186,31 @@ void KCMGRUB2::load()
                 ui->combobox_default->setRootModelIndex(model->indexFromItem(model->invisibleRootItem()));
             }
         } else {
-            qWarning() << "Invalid GRUB_DEFAULT value";
+            ui->combobox_default->setCurrentIndex(-1);
         }
     }
+    ui->checkBox_savedefault->setEnabled(!m_entries.isEmpty());
     ui->pushbutton_remove->setEnabled(!m_entries.isEmpty());
     ui->checkBox_savedefault->setChecked(unquoteWord(m_settings.value(QStringLiteral("GRUB_SAVEDEFAULT"))).compare(QLatin1String("true")) == 0);
 
-    QString grubHiddenTimeoutRaw = unquoteWord(m_settings.value(QStringLiteral("GRUB_HIDDEN_TIMEOUT")));
-    if (grubHiddenTimeoutRaw.isEmpty()) {
-        ui->checkBox_hiddenTimeout->setChecked(false);
-    } else {
-        bool ok;
-        int grubHiddenTimeout = grubHiddenTimeoutRaw.toInt(&ok);
-        if (ok && grubHiddenTimeout >= 0) {
-            ui->checkBox_hiddenTimeout->setChecked(true);
-            ui->spinBox_hiddenTimeout->setValue(grubHiddenTimeout);
-            ui->checkBox_hiddenTimeoutShowTimer->setChecked(
-                unquoteWord(m_settings.value(QStringLiteral("GRUB_HIDDEN_TIMEOUT_QUIET"))).compare(QLatin1String("true")) != 0);
-        } else {
-            qWarning() << "Invalid GRUB_HIDDEN_TIMEOUT value";
-        }
-    }
+    QString style = unquoteWord(m_settings.value(QStringLiteral("GRUB_TIMEOUT_STYLE")));
+    const int legacy = unquoteWord(m_settings.value(QStringLiteral("GRUB_HIDDEN_TIMEOUT"))).toInt();
     bool ok = true;
-    int grubTimeout =
-        (m_settings.value(QStringLiteral("GRUB_TIMEOUT")).isEmpty() ? 5 : unquoteWord(m_settings.value(QStringLiteral("GRUB_TIMEOUT"))).toInt(&ok));
+    int grubTimeout = unquoteWord(m_settings.value(QStringLiteral("GRUB_TIMEOUT"), QStringLiteral("5"))).toInt(&ok);
+    if (style.isEmpty() && legacy > 0) {
+        style = unquoteWord(m_settings.value(QStringLiteral("GRUB_HIDDEN_TIMEOUT_QUIET"))) == QLatin1String("true")
+            ? QStringLiteral("hidden") : QStringLiteral("countdown");
+        grubTimeout = legacy;
+        ok = true;
+    }
+    ui->timeoutStyle->setCurrentIndex(qMax(0, ui->timeoutStyle->findData(style)));
     if (ok && grubTimeout >= -1) {
+        ui->spinBox_timeout->setMaximum(qMax(86400, grubTimeout));
         ui->checkBox_timeout->setChecked(grubTimeout > -1);
         ui->radioButton_timeout0->setChecked(grubTimeout == 0);
-        ui->radioButton_timeout->setChecked(grubTimeout > 0);
+        ui->radioButton_timeout->setChecked(grubTimeout != 0);
         ui->spinBox_timeout->setValue(grubTimeout);
+        slotGrubTimeoutToggled(grubTimeout >= 0);
     } else {
         qWarning() << "Invalid GRUB_TIMEOUT value";
     }
@@ -199,7 +225,7 @@ void KCMGRUB2::load()
     ui->checkBox_recovery->setChecked(unquoteWord(m_settings.value(QStringLiteral("GRUB_DISABLE_RECOVERY"))).compare(QLatin1String("true")) != 0);
     ui->checkBox_memtest->setVisible(m_memtest);
     ui->checkBox_memtest->setChecked(m_memtestOn);
-    ui->checkBox_osProber->setChecked(unquoteWord(m_settings.value(QStringLiteral("GRUB_DISABLE_OS_PROBER"))).compare(QLatin1String("true")) != 0);
+    ui->checkBox_osProber->setChecked(unquoteWord(m_settings.value(QStringLiteral("GRUB_DISABLE_OS_PROBER"))) == QLatin1String("false"));
 
     QString grubGfxmode = unquoteWord(m_settings.value(QStringLiteral("GRUB_GFXMODE")));
     if (grubGfxmode.isEmpty()) {
@@ -268,7 +294,8 @@ void KCMGRUB2::load()
     ui->lineedit_distributor->setText(unquoteWord(m_settings.value(QStringLiteral("GRUB_DISTRIBUTOR"))));
     ui->lineedit_serial->setText(unquoteWord(m_settings.value(QStringLiteral("GRUB_SERIAL_COMMAND"))));
     ui->lineedit_initTune->setText(unquoteWord(m_settings.value(QStringLiteral("GRUB_INIT_TUNE"))));
-    ui->checkBox_uuid->setChecked(unquoteWord(m_settings.value(QStringLiteral("GRUB_DISABLE_LINUX_UUID"))).compare(QLatin1String("true")) != 0);
+    const auto disableUuid = m_settings.value(QStringLiteral("GRUB_DISABLE_UUID"));
+    ui->checkBox_uuid->setChecked(unquoteWord(m_settings.value(QStringLiteral("GRUB_DISABLE_LINUX_UUID"), disableUuid)) != QLatin1String("true"));
 
     m_dirtyBits.fill(0);
     setNeedsSave(false);
@@ -276,18 +303,23 @@ void KCMGRUB2::load()
 void KCMGRUB2::save()
 {
     QString grubDefault;
-    if (!m_entries.isEmpty()) {
-        m_settings[QStringLiteral("GRUB_DEFAULT")] = QStringLiteral("saved");
-        QStandardItemModel *model = qobject_cast<QStandardItemModel *>(ui->combobox_default->model());
-        QTreeView *view = qobject_cast<QTreeView *>(ui->combobox_default->view());
-        // Ugly, ugly hack. The view's current QModelIndex is invalidated
-        // while the view is hidden and there is no access to the internal
-        // QPersistentModelIndex (it is hidden in QComboBox's pimpl).
-        // While the popup is shown, the QComboBox selects the current entry.
-        // TODO: Maybe move away from the QComboBox+QTreeView implementation?
-        ui->combobox_default->showPopup();
-        grubDefault = model->itemFromIndex(view->currentIndex())->data().toString();
-        ui->combobox_default->hidePopup();
+    if (m_source.isNull()) {
+        KMessageBox::error(widget(), i18n("Reload the GRUB configuration before saving."));
+        return;
+    }
+    m_settings = readSettings(m_source);
+    if (m_dirtyBits.testBit(grubDefaultDirty) || m_dirtyBits.testBit(grubSavedefaultDirty)) {
+        const QString selected = ui->combobox_default->currentData(Qt::UserRole + 1).toString();
+        if (selected.isEmpty()) {
+            KMessageBox::error(widget(), i18n("Select a boot entry first."));
+            return;
+        }
+        if (ui->checkBox_savedefault->isChecked()) {
+            m_settings[QStringLiteral("GRUB_DEFAULT")] = QStringLiteral("saved");
+            grubDefault = selected;
+        } else {
+            m_settings[QStringLiteral("GRUB_DEFAULT")] = quoteWord(selected);
+        }
     }
     if (m_dirtyBits.testBit(grubSavedefaultDirty)) {
         if (ui->checkBox_savedefault->isChecked()) {
@@ -296,21 +328,10 @@ void KCMGRUB2::save()
             m_settings.remove(QStringLiteral("GRUB_SAVEDEFAULT"));
         }
     }
-    if (m_dirtyBits.testBit(grubHiddenTimeoutDirty)) {
-        if (ui->checkBox_hiddenTimeout->isChecked()) {
-            m_settings[QStringLiteral("GRUB_HIDDEN_TIMEOUT")] = QString::number(ui->spinBox_hiddenTimeout->value());
-        } else {
-            m_settings.remove(QStringLiteral("GRUB_HIDDEN_TIMEOUT"));
-        }
-    }
-    if (m_dirtyBits.testBit(grubHiddenTimeoutQuietDirty)) {
-        if (ui->checkBox_hiddenTimeoutShowTimer->isChecked()) {
-            m_settings.remove(QStringLiteral("GRUB_HIDDEN_TIMEOUT_QUIET"));
-        } else {
-            m_settings[QStringLiteral("GRUB_HIDDEN_TIMEOUT_QUIET")] = QStringLiteral("true");
-        }
-    }
     if (m_dirtyBits.testBit(grubTimeoutDirty)) {
+        m_settings.remove(QStringLiteral("GRUB_HIDDEN_TIMEOUT"));
+        m_settings.remove(QStringLiteral("GRUB_HIDDEN_TIMEOUT_QUIET"));
+        m_settings[QStringLiteral("GRUB_TIMEOUT_STYLE")] = ui->timeoutStyle->currentData().toString();
         if (ui->checkBox_timeout->isChecked()) {
             if (ui->radioButton_timeout0->isChecked()) {
                 m_settings[QStringLiteral("GRUB_TIMEOUT")] = QLatin1Char('0');
@@ -338,7 +359,7 @@ void KCMGRUB2::save()
     }
     if (m_dirtyBits.testBit(grubDisableOsProberDirty)) {
         if (ui->checkBox_osProber->isChecked()) {
-            m_settings.remove(QStringLiteral("GRUB_DISABLE_OS_PROBER"));
+            m_settings[QStringLiteral("GRUB_DISABLE_OS_PROBER")] = QStringLiteral("false");
         } else {
             m_settings[QStringLiteral("GRUB_DISABLE_OS_PROBER")] = QStringLiteral("true");
         }
@@ -460,28 +481,31 @@ void KCMGRUB2::save()
     }
     if (m_dirtyBits.testBit(grubDisableLinuxUuidDirty)) {
         if (ui->checkBox_uuid->isChecked()) {
-            m_settings.remove(QStringLiteral("GRUB_DISABLE_LINUX_UUID"));
+            m_settings[QStringLiteral("GRUB_DISABLE_LINUX_UUID")] = QStringLiteral("false");
         } else {
             m_settings[QStringLiteral("GRUB_DISABLE_LINUX_UUID")] = QStringLiteral("true");
         }
     }
 
-    QString configFileContents;
-    QTextStream stream(&configFileContents, QIODevice::WriteOnly | QIODevice::Text);
-    QHash<QString, QString>::const_iterator it = m_settings.constBegin();
-    QHash<QString, QString>::const_iterator end = m_settings.constEnd();
-    for (; it != end; ++it) {
-        stream << it.key() << '=' << it.value() << Qt::endl;
+    for (auto it = m_advanced.cbegin(); it != m_advanced.cend(); ++it) {
+        auto *combo = qobject_cast<QComboBox *>(it.value());
+        const auto value = combo ? combo->currentData().toString() : qobject_cast<QLineEdit *>(it.value())->text();
+        if (value != unquoteWord(m_settings.value(it.key()))) {
+            if (value.isEmpty()) {
+                m_settings.remove(it.key());
+            } else {
+                m_settings[it.key()] = quoteWord(value);
+            }
+        }
     }
-
+    const QString configFileContents = updateSettings(m_source, m_settings);
     Action saveAction(QStringLiteral("org.kde.kcontrol.kcmgrub2.save"));
     saveAction.setHelperId(QStringLiteral("org.kde.kcontrol.kcmgrub2"));
     saveAction.addArgument(QStringLiteral("rawConfigFileContents"), configFileContents.toUtf8());
-    saveAction.addArgument(QStringLiteral("rawDefaultEntry"),
-                           !m_entries.isEmpty() ? grubDefault.toUtf8() : m_settings.value(QStringLiteral("GRUB_DEFAULT")).toUtf8());
+    saveAction.addArgument(QStringLiteral("original"), m_source.toUtf8());
+    saveAction.addArgument(QStringLiteral("rawDefaultEntry"), grubDefault.toUtf8());
     if (ui->combobox_language->currentIndex() > 0) {
-        saveAction.addArgument(QStringLiteral("LANG"), qgetenv("LANG"));
-        saveAction.addArgument(QStringLiteral("LANGUAGE"), m_settings.value(QStringLiteral("LANGUAGE")));
+        saveAction.addArgument(QStringLiteral("LANGUAGE"), ui->combobox_language->currentData().toString());
     }
     if (m_dirtyBits.testBit(memtestDirty)) {
         saveAction.addArgument(QStringLiteral("memtest"), ui->checkBox_memtest->isChecked());
@@ -491,6 +515,7 @@ void KCMGRUB2::save()
 
     KAuth::ExecuteJob *saveJob = saveAction.execute(KAuth::Action::AuthorizeOnlyMode);
     if (!saveJob->exec()) {
+        KMessageBox::detailedError(widget(), i18nc("@info", "Failed to save GRUB settings."), saveJob->errorText());
         return;
     }
     saveJob = saveAction.execute();
@@ -549,21 +574,6 @@ void KCMGRUB2::slotRemoveOldEntries()
 void KCMGRUB2::slotGrubSavedefaultChanged()
 {
     m_dirtyBits.setBit(grubSavedefaultDirty);
-    markAsChanged();
-}
-void KCMGRUB2::slotGrubHiddenTimeoutToggled(bool checked)
-{
-    ui->spinBox_hiddenTimeout->setEnabled(checked);
-    ui->checkBox_hiddenTimeoutShowTimer->setEnabled(checked);
-}
-void KCMGRUB2::slotGrubHiddenTimeoutChanged()
-{
-    m_dirtyBits.setBit(grubHiddenTimeoutDirty);
-    markAsChanged();
-}
-void KCMGRUB2::slotGrubHiddenTimeoutQuietChanged()
-{
-    m_dirtyBits.setBit(grubHiddenTimeoutQuietDirty);
     markAsChanged();
 }
 void KCMGRUB2::slotGrubTimeoutToggled(bool checked)
@@ -692,14 +702,12 @@ void KCMGRUB2::slotPreviewGrubBackground()
 }
 void KCMGRUB2::slotCreateGrubBackground()
 {
-#if HAVE_IMAGEMAGICK
     QPointer<ConvertDialog> convertDlg = new ConvertDialog(widget());
     QString resolution = ui->combobox_gfxmode->itemData(ui->combobox_gfxmode->currentIndex()).toString();
     convertDlg->setResolution(resolution.section(QLatin1Char('x'), 0, 0).toInt(), resolution.section(QLatin1Char('x'), 1, 1).toInt());
     connect(convertDlg.data(), &ConvertDialog::splashImageCreated, ui->kurlrequester_background, &KUrlRequester::setText);
     convertDlg->exec();
     delete convertDlg;
-#endif
 }
 void KCMGRUB2::slotGrubThemeChanged()
 {
@@ -841,6 +849,10 @@ void KCMGRUB2::setupObjects()
     setButtons(Default | Apply);
 
     m_dirtyBits.resize(lastDirtyBit);
+    ui->timeoutStyle->addItem(i18n("Show menu"), QStringLiteral("menu"));
+    ui->timeoutStyle->addItem(i18n("Hidden"), QStringLiteral("hidden"));
+    ui->timeoutStyle->addItem(i18n("Countdown"), QStringLiteral("countdown"));
+    setupAdvanced();
     m_resolutionsEmpty = true;
     m_resolutionsForceRead = false;
 
@@ -849,6 +861,7 @@ void KCMGRUB2::setupObjects()
     view->setItemsExpandable(false);
     view->setRootIsDecorated(false);
     ui->combobox_default->setView(view);
+    ui->combobox_default->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
 
     ui->pushbutton_remove->setIcon(QIcon::fromTheme(QStringLiteral("list-remove")));
     ui->pushbutton_remove->setVisible(HAVE_QAPT || HAVE_QPACKAGEKIT);
@@ -888,7 +901,6 @@ void KCMGRUB2::setupObjects()
 
     ui->pushbutton_preview->setIcon(QIcon::fromTheme(QStringLiteral("image-png")));
     ui->pushbutton_create->setIcon(QIcon::fromTheme(QStringLiteral("insert-image")));
-    ui->pushbutton_create->setVisible(HAVE_IMAGEMAGICK);
 
     ui->pushbutton_cmdlineDefaultSuggestions->setIcon(QIcon::fromTheme(QStringLiteral("tools-wizard")));
     ui->pushbutton_cmdlineDefaultSuggestions->setMenu(new QMenu(ui->pushbutton_cmdlineDefaultSuggestions));
@@ -940,15 +952,14 @@ void KCMGRUB2::setupObjects()
 }
 void KCMGRUB2::setupConnections()
 {
-    connect(ui->combobox_default, qOverload<int>(&QComboBox::activated), this, &KCMGRUB2::markAsChanged);
+    connect(ui->combobox_default, &QComboBox::activated, this, [this] {
+        m_dirtyBits.setBit(grubDefaultDirty);
+        markAsChanged();
+    });
     connect(ui->pushbutton_remove, &QAbstractButton::clicked, this, &KCMGRUB2::slotRemoveOldEntries);
     connect(ui->checkBox_savedefault, &QAbstractButton::clicked, this, &KCMGRUB2::slotGrubSavedefaultChanged);
 
-    connect(ui->checkBox_hiddenTimeout, &QAbstractButton::toggled, this, &KCMGRUB2::slotGrubHiddenTimeoutToggled);
-    connect(ui->checkBox_hiddenTimeout, &QAbstractButton::clicked, this, &KCMGRUB2::slotGrubHiddenTimeoutChanged);
-    connect(ui->spinBox_hiddenTimeout, qOverload<int>(&QSpinBox::valueChanged), this, &KCMGRUB2::slotGrubHiddenTimeoutChanged);
-    connect(ui->checkBox_hiddenTimeoutShowTimer, &QAbstractButton::clicked, this, &KCMGRUB2::slotGrubHiddenTimeoutQuietChanged);
-
+    connect(ui->timeoutStyle, &QComboBox::activated, this, &KCMGRUB2::slotGrubTimeoutChanged);
     connect(ui->checkBox_timeout, &QAbstractButton::toggled, this, &KCMGRUB2::slotGrubTimeoutToggled);
     connect(ui->checkBox_timeout, &QAbstractButton::clicked, this, &KCMGRUB2::slotGrubTimeoutChanged);
     connect(ui->radioButton_timeout0, &QAbstractButton::clicked, this, &KCMGRUB2::slotGrubTimeoutChanged);
@@ -1117,7 +1128,7 @@ void KCMGRUB2::showLocales()
     ui->combobox_language->clear();
     ui->combobox_language->addItem(i18nc("@item:inlistbox", "No translation"), QString());
 
-    for (const QString &locale : qAsConst(m_locales)) {
+    for (const QString &locale : std::as_const(m_locales)) {
         QString language = QLocale(locale).nativeLanguageName();
         if (language.isEmpty()) {
             language = QLocale(locale.split(QLatin1Char('@')).first()).nativeLanguageName();
@@ -1168,7 +1179,7 @@ void KCMGRUB2::showResolutions()
     ui->combobox_gfxpayload->addItem(i18nc("@item:inlistbox", "Boot in Text Mode"), QLatin1String("text"));
     ui->combobox_gfxpayload->addItem(i18nc("@item:inlistbox", "Keep GRUB's Resolution"), QLatin1String("keep"));
 
-    for (const QString &resolution : qAsConst(m_resolutions)) {
+    for (const QString &resolution : std::as_const(m_resolutions)) {
         ui->combobox_gfxmode->addItem(resolution, resolution);
         ui->combobox_gfxpayload->addItem(resolution, resolution);
     }
@@ -1225,6 +1236,8 @@ void KCMGRUB2::parseEntries(const QString &config)
     QString word, configStr = config;
     QTextStream stream(&configStr, QIODevice::ReadOnly | QIODevice::Text);
 
+    static const QRegularExpression idPattern(QStringLiteral(
+        "(?:\\$menuentry_id_option|--id(?:=|\\s+))\\s*['\"]?([^'\"\\s]+)"));
     m_entries.clear();
     while (!stream.atEnd()) {
         // Read the first word of the line
@@ -1240,7 +1253,9 @@ void KCMGRUB2::parseEntries(const QString &config)
                 m_entries.clear();
                 return;
             }
-            Entry entry(parseTitle(stream.readLine()), levelCount.at(menuLvl), Entry::Menuentry, menuLvl);
+            const auto line = stream.readLine();
+            Entry entry(parseTitle(line), levelCount.at(menuLvl), Entry::Menuentry, menuLvl);
+            entry.setId(idPattern.match(line).captured(1));
             if (menuLvl > 0) {
                 entry.setAncestors(submenus);
             }
@@ -1255,7 +1270,9 @@ void KCMGRUB2::parseEntries(const QString &config)
                 m_entries.clear();
                 return;
             }
-            Entry entry(parseTitle(stream.readLine()), levelCount.at(menuLvl), Entry::Submenu, menuLvl);
+            const auto line = stream.readLine();
+            Entry entry(parseTitle(line), levelCount.at(menuLvl), Entry::Submenu, menuLvl);
+            entry.setId(idPattern.match(line).captured(1));
             if (menuLvl > 0) {
                 entry.setAncestors(submenus);
             }
@@ -1265,7 +1282,7 @@ void KCMGRUB2::parseEntries(const QString &config)
             levelCount.append(0);
             menuLvl++;
             continue;
-        } else if (word == QLatin1String("linux")) {
+        } else if (word == QLatin1String("linux") || word == QLatin1String("linuxefi") || word == QLatin1String("linux16")) {
             if (!inEntry) {
                 qCritical() << "Malformed configuration file! Aborting entries' parsing.";
                 qDebug() << "A 'linux' directive was detected outside the scope of a menuentry.";
@@ -1279,7 +1296,7 @@ void KCMGRUB2::parseEntries(const QString &config)
                 inEntry = false;
             } else if (menuLvl > 0) {
                 submenus.removeLast();
-                levelCount[menuLvl] = 0;
+                levelCount.removeLast();
                 menuLvl--;
             }
         }
@@ -1289,16 +1306,8 @@ void KCMGRUB2::parseEntries(const QString &config)
 }
 void KCMGRUB2::parseSettings(const QString &config)
 {
-    QString line, configStr = config;
-    QTextStream stream(&configStr, QIODevice::ReadOnly | QIODevice::Text);
-
-    m_settings.clear();
-    while (!stream.atEnd()) {
-        line = stream.readLine().trimmed();
-        if (line.contains(QRegularExpression(QLatin1String("^(GRUB_|LANGUAGE=)")))) {
-            m_settings[line.section(QLatin1Char('='), 0, 0)] = line.section(QLatin1Char('='), 1);
-        }
-    }
+    m_source = config;
+    m_settings = readSettings(config);
 }
 void KCMGRUB2::parseEnv(const QString &config)
 {

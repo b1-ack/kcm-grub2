@@ -20,6 +20,7 @@
 
 //Qt
 #include <QFile>
+#include <QDir>
 #include <QRadioButton>
 #include <QPushButton>
 #include <QIcon>
@@ -66,13 +67,18 @@ InstallDialog::InstallDialog(QWidget *parent) : QDialog(parent)
     ui->treeWidget_recover->headerItem()->setText(0, QString());
     ui->treeWidget_recover->header()->setSectionResizeMode(QHeaderView::Stretch);
     ui->treeWidget_recover->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    const bool efi = QDir(QStringLiteral("/sys/firmware/efi")).exists();
+    ui->checkBox_partition->setVisible(!efi);
+    if (efi) {
+        ui->label->setText(i18n("Select the EFI system partition mounted at /boot/efi."));
+    }
     const auto devices = Solid::Device::listFromType(Solid::DeviceInterface::StorageAccess);
     for (const Solid::Device &device : devices) {
         if (!device.is<Solid::StorageAccess>() || !device.is<Solid::StorageVolume>()) {
             continue;
         }
         const Solid::StorageAccess *partition = device.as<Solid::StorageAccess>();
-        if (!partition) {
+        if (!partition || (efi && partition->filePath() != QLatin1String("/boot/efi"))) {
             continue;
         }
         const Solid::StorageVolume *volume = device.as<Solid::StorageVolume>();

@@ -1,4 +1,4 @@
-A KDE Control Module for configuring the GRUB2 bootloader.
+GRUB 2 settings for KDE Plasma 6 (Qt 6 and KDE Frameworks 6).
 
 Smoothly integrated in KDE System Settings, it is the central place for managing your GRUB2 configuration. Supports many GRUB2 configuration options, most notably:
 
@@ -16,9 +16,17 @@ Extra features include:
 * Remove old entries
 * Create and preview GRUB2 splash images
 
-Related Blog: http://ksmanis.wordpress.com/category/grub2-editor/
-SourceForge Page: https://sourceforge.net/projects/kcm-grub2/
-KDE-Apps.org Page: http://kde-apps.org/content/show.php?content=139643
-KDE Page: https://commits.kde.org/kcm-grub2
+The GRUB variables tab covers additional settings exported by Debian
+grub-mkconfig 2.14, including recovery, Linux, Xen, OS discovery and
+early initrd options. Fields accept literal values without shell quoting.
+An empty field resets an edited option to its default. The module reads
+simple assignments in /etc/default/grub without evaluating shell code.
+Debian also sources /etc/default/grub.d/*.cfg afterwards. The module
+lists these files and leaves them unchanged.
 
-For installation instructions see the INSTALL file.
+The first save creates /etc/default/grub.original. Restoring defaults
+uses that copy. UEFI recovery requires the EFI system partition mounted
+at /boot/efi. Bootloader installation is a separate operation from saving
+settings.
+
+For installation instructions see INSTALL.

@@ -16,18 +16,22 @@
  *******************************************************************************/
 
 //Own
+#include <utility>
 #include "convertDlg.h"
 
 //Qt
-#include <QMimeDatabase>
-#include <QMimeType>
+#include "config.h"
+#include <QImageReader>
+#include <QImageWriter>
+#include <QSaveFile>
 
 //KDE
 #include <KMessageBox>
 #include <KLocalizedString>
 
-//ImageMagick
+#if HAVE_IMAGEMAGICK
 #include <Magick++.h>
+#endif
 
 //Ui
 #include "ui_convertDlg.h"
@@ -48,28 +52,28 @@ ConvertDialog::ConvertDialog(QWidget *parent) : QDialog(parent)
     mainLayout->addWidget(widget);
     mainLayout->addWidget(buttonBox);
 
-    QString readFilter;
+    QStringList formats;
+#if HAVE_IMAGEMAGICK
     QList<Magick::CoderInfo> coderList;
     coderInfoList(&coderList, Magick::CoderInfo::TrueMatch, Magick::CoderInfo::AnyMatch, Magick::CoderInfo::AnyMatch);
-    for (const Magick::CoderInfo &coder : qAsConst(coderList)) {
-        readFilter.append(QStringLiteral(" *.%1").arg(QString::fromStdString(coder.name()).toLower()));
+    for (const auto &coder : std::as_const(coderList)) {
+        formats << QStringLiteral("*.") + QString::fromStdString(coder.name()).toLower();
     }
-    readFilter.remove(0, 1);
-    readFilter.append(QLatin1Char('|')).append(i18nc("@item:inlistbox", "ImageMagick supported image formats"));
-
-    QMimeDatabase db;
-    const QString writeFilter = QStringLiteral("*%1|%5 (%1)\n*%2|%6 (%2)\n*%3 *%4|%7 (%3 %4)")
-                                .arg(QLatin1String(".png"), QLatin1String(".tga"), QLatin1String(".jpg"), QLatin1String(".jpeg"),
-                                    db.mimeTypeForName(QStringLiteral("image/png")).comment(),
-                                    db.mimeTypeForName(QStringLiteral("image/x-tga")).comment(),
-                                    db.mimeTypeForName(QStringLiteral("image/jpeg")).comment());
-
+#else
+    for (const auto &format : QImageReader::supportedImageFormats()) {
+        formats << QStringLiteral("*.") + QString::fromLatin1(format);
+    }
+#endif
+    QStringList filters{QStringLiteral("PNG (*.png)"), QStringLiteral("JPEG (*.jpg *.jpeg)")};
+#if HAVE_IMAGEMAGICK
+    filters << QStringLiteral("TGA (*.tga)");
+#endif
     ui->kurlrequester_image->setMode(KFile::File | KFile::ExistingOnly | KFile::LocalOnly);
     ui->kurlrequester_image->setAcceptMode(QFileDialog::AcceptOpen);
-    ui->kurlrequester_image->setNameFilter(readFilter);
+    ui->kurlrequester_image->setNameFilter(formats.join(QLatin1Char(' ')));
     ui->kurlrequester_converted->setMode(KFile::File | KFile::LocalOnly);
     ui->kurlrequester_converted->setAcceptMode(QFileDialog::AcceptSave);
-    ui->kurlrequester_converted->setNameFilter(writeFilter);
+    ui->kurlrequester_converted->setNameFilters(filters);
 }
 ConvertDialog::~ConvertDialog()
 {
@@ -96,6 +100,7 @@ void ConvertDialog::slotAccepted()
         KMessageBox::information(this, i18nc("@info", "You do not have write permissions in this directory, please select another destination."));
         return;
     }
+#if HAVE_IMAGEMAGICK
     Magick::Geometry resolution(ui->spinBox_width->value(), ui->spinBox_height->value());
     resolution.aspect(ui->checkBox_force->isChecked());
     Magick::Image image(ui->kurlrequester_image->url().toLocalFile().toStdString());
@@ -103,6 +108,24 @@ void ConvertDialog::slotAccepted()
     image.depth(8);
     image.classType(Magick::DirectClass);
     image.write(ui->kurlrequester_converted->url().toLocalFile().toStdString());
+#else
+    const QString destination = ui->kurlrequester_converted->url().toLocalFile();
+    QImageReader reader(ui->kurlrequester_image->url().toLocalFile());
+    reader.setAutoTransform(true);
+    const auto image = reader.read();
+    if (image.isNull()) {
+        KMessageBox::error(this, reader.errorString());
+        return;
+    }
+    const auto mode = ui->checkBox_force->isChecked() ? Qt::IgnoreAspectRatio : Qt::KeepAspectRatio;
+    const auto scaled = image.scaled(ui->spinBox_width->value(), ui->spinBox_height->value(), mode, Qt::SmoothTransformation);
+    QSaveFile file(destination);
+    QImageWriter writer(&file, QFileInfo(destination).suffix().toLatin1().toLower());
+    if (!file.open(QIODevice::WriteOnly) || !writer.write(scaled.convertToFormat(QImage::Format_RGB32)) || !file.commit()) {
+        KMessageBox::error(this, file.error() == QFile::NoError ? writer.errorString() : file.errorString());
+        return;
+    }
+#endif
     if (ui->checkBox_wallpaper->isChecked()) {
         Q_EMIT splashImageCreated(ui->kurlrequester_converted->url().toLocalFile());
     }

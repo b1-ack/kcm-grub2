@@ -22,6 +22,9 @@
 #include "helper.h"
 
 //Qt
+#include <QSaveFile>
+#include <QStorageInfo>
+#include <QTemporaryDir>
 #include <QDebug>
 #include <QDir>
 #include <QRegularExpression>
@@ -81,90 +84,94 @@ ActionReply Helper::executeCommand(const QStringList &command)
     }
     return reply;
 }
-bool Helper::setLang(const QString &lang)
+static ActionReply failure(const QString &message)
 {
-    QFile file(grubMenuPath());
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        qCritical() << "Failed to open file for reading:" << grubMenuPath();
-        qCritical() << "Error code:" << file.error();
-        qCritical() << "Error description:" << file.errorString();
-        return false;
-    }
-    QString fileContents = QString::fromUtf8(file.readAll().constData());
-    file.close();
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        qCritical() << "Failed to open file for writing:" << grubMenuPath();
-        qCritical() << "Error code:" << file.error();
-        qCritical() << "Error description:" << file.errorString();
-        return false;
-    }
-    fileContents.replace(QRegularExpression(QStringLiteral("(\\n\\s*set\\s+lang=)\\S*\\n")), QStringLiteral("\\1%1\n").arg(lang));
-    if (file.write(fileContents.toUtf8()) == -1) {
-        qCritical() << "Failed to write data to file:" << grubMenuPath();
-        qCritical() << "Error code:" << file.error();
-        qCritical() << "Error description:" << file.errorString();
-        return false;
-    }
-    file.close();
-    return true;
-}
-
-ActionReply Helper::defaults(QVariantMap args)
-{
-    Q_UNUSED(args)
-    ActionReply reply;
-    QString configFileName = grubConfigPath();
-    QString originalConfigFileName = configFileName + QLatin1String(".original");
-
-    if (!QFile::exists(originalConfigFileName)) {
-        reply = ActionReply::HelperErrorReply();
-        reply.setError(1);
-        reply.setErrorDescription(errorDescription(reply.errorCode(), i18n("Original configuration file <filename>%1</filename> does not exist.", originalConfigFileName)));
-        return reply;
-    }
-    if (!QFile::remove(configFileName)) {
-        reply = ActionReply::HelperErrorReply();
-        reply.setError(2);
-        reply.setErrorDescription(errorDescription(reply.errorCode(), i18n("Cannot remove current configuration file <filename>%1</filename>.", configFileName)));
-        return reply;
-    }
-    if (!QFile::copy(originalConfigFileName, configFileName)) {
-        reply = ActionReply::HelperErrorReply();
-        reply.setError(3);
-        reply.setErrorDescription(errorDescription(reply.errorCode(), i18n("Cannot copy original configuration file <filename>%1</filename> to <filename>%2</filename>.", originalConfigFileName, configFileName)));
-        return reply;
-    }
+    auto reply = ActionReply::HelperErrorReply();
+    reply.setErrorDescription(message);
     return reply;
 }
+
+static bool replaceFile(const QString &name, const QByteArray &data)
+{
+    QSaveFile file(name);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
+}
+
+ActionReply Helper::defaults(QVariantMap)
+{
+    QFile backup(grubConfigPath() + QStringLiteral(".original"));
+    QFile current(grubConfigPath());
+    if (!backup.open(QIODevice::ReadOnly) || !current.open(QIODevice::ReadOnly)) {
+        return failure(i18n("Cannot read the original GRUB configuration."));
+    }
+    const auto data = backup.readAll();
+    if (data.isEmpty() || backup.error() != QFile::NoError) {
+        return failure(i18n("Cannot read the original GRUB configuration."));
+    }
+    return save({{QStringLiteral("original"), current.readAll()}, {QStringLiteral("rawConfigFileContents"), data}});
+}
+
 ActionReply Helper::install(QVariantMap args)
 {
-    ActionReply reply;
-    QString partition = args.value(QStringLiteral("partition")).toString();
-    QString mountPoint = args.value(QStringLiteral("mountPoint")).toString();
-    bool mbrInstall = args.value(QStringLiteral("mbrInstall")).toBool();
-
-    if (mountPoint.isEmpty()) {
-        for (int i = 0; QDir(mountPoint = QStringLiteral("%1/kcm-grub2-%2").arg(QDir::tempPath(), QString::number(i))).exists(); i++);
-        if (!QDir().mkpath(mountPoint)) {
-            reply = ActionReply::HelperErrorReply();
-            reply.setError(4);
-            reply.setErrorDescription(errorDescription(reply.errorCode(), i18n("Failed to create temporary mount point.")));
-            return reply;
-        }
-        ActionReply mountReply = executeCommand(QStringList() << QStringLiteral("mount") << partition << mountPoint);
-        if (mountReply.failed()) {
-            return mountReply;
-        }
+    const QString partition = args.value(QStringLiteral("partition")).toString();
+    const QString mountPoint = args.value(QStringLiteral("mountPoint")).toString();
+    const bool efi = QDir(QStringLiteral("/sys/firmware/efi")).exists();
+    const auto device = QFileInfo(partition).canonicalFilePath();
+    if (!device.startsWith(QStringLiteral("/dev/")) || QFileInfo(device).path() != QLatin1String("/dev")) {
+        return failure(i18n("Invalid boot device."));
     }
 
-    QStringList grub_installCommand;
-    grub_installCommand << grubInstallExePath() << QStringLiteral("--root-directory") << mountPoint;
-    if (mbrInstall) {
-        grub_installCommand << partition.remove(QRegularExpression(QLatin1String("\\d+")));
+    QStringList command{grubInstallExePath()};
+    if (efi) {
+        const QStorageInfo esp(QStringLiteral("/boot/efi"));
+        if (esp.rootPath() != QLatin1String("/boot/efi") || esp.fileSystemType() != "vfat"
+            || QFileInfo(QFile::decodeName(esp.device())).canonicalFilePath() != device) {
+            return failure(i18n("Select the EFI system partition mounted at /boot/efi."));
+        }
+        return executeCommand(command << QStringLiteral("--efi-directory=/boot/efi") << QStringLiteral("--boot-directory=/boot"));
+    }
+
+    const QString sysPath = QStringLiteral("/sys/class/block/") + QFileInfo(device).fileName();
+    if (!QFile::exists(sysPath + QStringLiteral("/partition"))) {
+        return failure(i18n("Invalid boot device."));
+    }
+    QString root = mountPoint;
+    if (root.isEmpty()) {
+        QTemporaryDir temporary;
+        // Never recursively delete a mounted filesystem.
+        temporary.setAutoRemove(false);
+        if (!temporary.isValid()) {
+            return failure(temporary.errorString());
+        }
+        root = temporary.path();
+        auto mounted = executeCommand({QStringLiteral("mount"), device, root});
+        if (mounted.failed()) {
+            QDir().rmdir(root);
+            return mounted;
+        }
     } else {
-        grub_installCommand << QStringLiteral("--force") << partition;
+        const QStorageInfo storage(root);
+        if (storage.rootPath() != root || QFileInfo(QFile::decodeName(storage.device())).canonicalFilePath() != device) {
+            return failure(i18n("Invalid boot device."));
+        }
     }
-    return executeCommand(grub_installCommand);
+    const auto boot = root == QLatin1String("/boot") ? root : QDir(root).filePath(QStringLiteral("boot"));
+    command << QStringLiteral("--boot-directory") << boot;
+    if (args.value(QStringLiteral("mbrInstall")).toBool()) {
+        const auto disk = QFileInfo(QFileInfo(sysPath).canonicalFilePath()).dir().dirName();
+        command << QStringLiteral("/dev/") + disk;
+    } else {
+        command << QStringLiteral("--force") << device;
+    }
+    auto result = executeCommand(command);
+    if (mountPoint.isEmpty()) {
+        auto unmounted = executeCommand({QStringLiteral("umount"), root});
+        if (unmounted.failed()) {
+            return unmounted;
+        }
+        QDir().rmdir(root);
+    }
+    return result;
 }
 ActionReply Helper::load(QVariantMap args)
 {
@@ -217,7 +224,7 @@ ActionReply Helper::load(QVariantMap args)
         hd_data_t hd_data;
         memset(&hd_data, 0, sizeof(hd_data));
         hd_t *hd = hd_list(&hd_data, hw_framebuffer, 1, NULL);
-        for (hd_res_t *res = hd->res; res; res = res->next) {
+        for (hd_res_t *res = hd ? hd->res : nullptr; res; res = res->next) {
             if (res->any.type == res_framebuffer) {
                 gfxmodes += QString(QLatin1String("%1x%2x%3")).arg(QString::number(res->framebuffer.width), QString::number(res->framebuffer.height), QString::number(res->framebuffer.colorbits));
             }
@@ -234,59 +241,84 @@ ActionReply Helper::load(QVariantMap args)
 }
 ActionReply Helper::save(QVariantMap args)
 {
-    ActionReply reply;
-    QString configFileName = grubConfigPath();
-    QByteArray rawConfigFileContents = args.value(QStringLiteral("rawConfigFileContents")).toByteArray();
-    QByteArray rawDefaultEntry = args.value(QStringLiteral("rawDefaultEntry")).toByteArray();
-    bool memtest = args.value(QStringLiteral("memtest")).toBool();
-
-    QFile::copy(configFileName, configFileName + QLatin1String(".original"));
-
-    QFile file(configFileName);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        reply = ActionReply::HelperErrorReply();
-        reply.setError(5);
-        reply.setErrorDescription(errorDescription(reply.errorCode(), file.errorString()));
-        return reply;
+    QFile file(grubConfigPath());
+    if (!file.open(QIODevice::ReadOnly)) {
+        return failure(file.errorString());
     }
-    file.write(rawConfigFileContents);
+    const auto original = file.readAll();
+    if (file.error() != QFile::NoError || original != args.value(QStringLiteral("original")).toByteArray()) {
+        return failure(i18n("GRUB settings changed on disk. Reload before saving."));
+    }
     file.close();
+    const QString backup = grubConfigPath() + QStringLiteral(".original");
+    if (!QFile::exists(backup) && !file.copy(backup)) {
+        return failure(file.errorString());
+    }
 
-    if (args.contains(QStringLiteral("memtest"))) {
-        QFile::Permissions permissions = QFile::permissions(grubMemtestPath());
-        if (memtest) {
-            permissions |= (QFile::ExeOwner | QFile::ExeUser | QFile::ExeGroup | QFile::ExeOther);
-        } else {
-            permissions &= ~(QFile::ExeOwner | QFile::ExeUser | QFile::ExeGroup | QFile::ExeOther);
+    const auto contents = args.value(QStringLiteral("rawConfigFileContents")).toByteArray();
+    const auto savedEntry = args.value(QStringLiteral("rawDefaultEntry")).toString();
+    const auto language = args.value(QStringLiteral("LANGUAGE")).toByteArray();
+    const auto permissions = QFile::permissions(grubMemtestPath());
+    const bool toggle = args.contains(QStringLiteral("memtest"));
+    QTemporaryDir staging(QFileInfo(grubMenuPath()).absolutePath() + QStringLiteral("/.kcm-grub2-XXXXXX"));
+    if (!staging.isValid()) {
+        return failure(staging.errorString());
+    }
+    if (!replaceFile(grubConfigPath(), contents)) {
+        return failure(i18n("Cannot write the GRUB configuration."));
+    }
+    const auto rollback = [&](ActionReply error) {
+        const bool restored = replaceFile(grubConfigPath(), original);
+        if ((toggle && !QFile::setPermissions(grubMemtestPath(), permissions)) || !restored) {
+            return failure(i18n("Could not restore the previous GRUB settings."));
         }
-        QFile::setPermissions(grubMemtestPath(), permissions);
-    }
-
-    if (args.contains(QStringLiteral("LANG"))) {
-        qputenv("LANG", args.value(QStringLiteral("LANG")).toByteArray());
-    }
-    ActionReply grub_mkconfigReply = executeCommand(QStringList() << grubMkconfigExePath() << QStringLiteral("-o") << grubMenuPath());
-    if (grub_mkconfigReply.failed()) {
-        return grub_mkconfigReply;
-    }
-    if (args.contains(QStringLiteral("LANGUAGE"))) {
-        if (!setLang(args.value(QStringLiteral("LANGUAGE")).toString())) {
-            qCritical() << "An error occurred while setting the language for the GRUB menu.";
-            qCritical() << "The GRUB menu will not be properly translated!";
+        return error;
+    };
+    if (toggle) {
+        const auto flags = QFile::ExeOwner | QFile::ExeUser | QFile::ExeGroup | QFile::ExeOther;
+        const auto updated = args.value(QStringLiteral("memtest")).toBool() ? permissions | flags : permissions & ~flags;
+        if (!QFile::setPermissions(grubMemtestPath(), updated)) {
+            return rollback(failure(i18n("Cannot change memtest permissions.")));
         }
     }
-
-    ActionReply grub_set_defaultReply = executeCommand(QStringList() << grubSetDefaultExePath() << QString::fromUtf8(rawDefaultEntry.constData()));
-    if (grub_set_defaultReply.failed()) {
-        return grub_set_defaultReply;
+    const auto output = staging.filePath(QStringLiteral("grub.cfg"));
+    const auto oldLang = qgetenv("LANG");
+    if (!language.isEmpty()) {
+        qputenv("LANG", QByteArray(language).append(".UTF-8"));
     }
-
-    return grub_mkconfigReply;
+    auto result = executeCommand({grubMkconfigExePath(), QStringLiteral("-o"), output});
+    if (oldLang.isNull()) {
+        qunsetenv("LANG");
+    } else {
+        qputenv("LANG", oldLang);
+    }
+    if (result.failed()) {
+        return rollback(result);
+    }
+    QFile generated(output);
+    if (!generated.open(QIODevice::ReadOnly) || !generated.size()) {
+        return rollback(failure(i18n("Cannot read the generated GRUB menu.")));
+    }
+    const auto menu = generated.readAll();
+    QSaveFile destination(grubMenuPath());
+    if (generated.error() != QFile::NoError || !destination.open(QIODevice::WriteOnly)
+        || destination.write(menu) != menu.size()) {
+        return rollback(failure(i18n("Cannot write the GRUB menu.")));
+    }
+    if (!savedEntry.isEmpty()) {
+        auto entryResult = executeCommand({grubSetDefaultExePath(), savedEntry});
+        if (entryResult.failed()) {
+            return rollback(entryResult);
+        }
+    }
+    if (!destination.commit()) {
+        return rollback(failure(i18n("Cannot write the GRUB menu.")));
+    }
+    return result;
 }
 
 QString Helper::errorDescription(int errorCode, const QString &errorMessage) const
 {
     return i18nc("@info", "Error code: <numid>%1</numid><nl/>Error message: <message>%2</message>", errorCode, errorMessage);
 }
-
 KAUTH_HELPER_MAIN("org.kde.kcontrol.kcmgrub2", Helper)

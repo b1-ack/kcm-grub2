@@ -11,6 +11,12 @@
    </rect>
   </property>
   <layout class="QGridLayout" name="gridLayout_6">
+   <item row="1" column="0">
+    <widget class="QLabel" name="overrides">
+     <property name="wordWrap"><bool>true</bool></property>
+     <property name="textFormat"><enum>Qt::PlainText</enum></property>
+    </widget>
+   </item>
    <item row="0" column="0">
     <widget class="QTabWidget" name="tabwidget">
      <property name="currentIndex">
@@ -68,57 +74,18 @@
           <string comment="@title:group">Timeout</string>
          </property>
          <layout class="QFormLayout" name="formLayout_4">
-          <item row="0" column="0" colspan="2">
-           <layout class="QFormLayout" name="formLayout_2">
-            <item row="0" column="0">
-             <widget class="QCheckBox" name="checkBox_hiddenTimeout">
-              <property name="text">
-               <string comment="@option:check">Hide the menu for:</string>
-              </property>
-             </widget>
-            </item>
-            <item row="0" column="1">
-             <widget class="QSpinBox" name="spinBox_hiddenTimeout">
-              <property name="enabled">
-               <bool>false</bool>
-              </property>
-              <property name="suffix">
-               <string comment="@label:spinbox seconds (suffix)">s</string>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </item>
-          <item row="1" column="0">
-           <spacer name="horizontalSpacer_2">
-            <property name="orientation">
-             <enum>Qt::Horizontal</enum>
-            </property>
-            <property name="sizeType">
-             <enum>QSizePolicy::Minimum</enum>
-            </property>
-            <property name="sizeHint" stdset="0">
-             <size>
-              <width>40</width>
-              <height>20</height>
-             </size>
-            </property>
-           </spacer>
-          </item>
-          <item row="1" column="1">
-           <widget class="QCheckBox" name="checkBox_hiddenTimeoutShowTimer">
-            <property name="enabled">
-             <bool>false</bool>
-            </property>
-            <property name="text">
-             <string comment="@option:check">Show countdown timer</string>
-            </property>
+          <item row="0" column="0">
+           <widget class="QLabel" name="timeoutLabel">
+            <property name="text"><string>Menu style</string></property>
            </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QComboBox" name="timeoutStyle"/>
           </item>
           <item row="2" column="0" colspan="2">
            <widget class="QCheckBox" name="checkBox_timeout">
             <property name="text">
-             <string comment="@option:check">Automatically boot the default entry after showing the menu</string>
+             <string comment="@option:check">Automatically boot the default entry</string>
             </property>
            </widget>
           </item>
@@ -175,6 +142,7 @@
             </item>
             <item row="0" column="1">
              <widget class="QSpinBox" name="spinBox_timeout">
+              <property name="maximum"><number>86400</number></property>
               <property name="enabled">
                <bool>false</bool>
               </property>

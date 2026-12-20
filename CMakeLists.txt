@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
 project(kcm-grub2)
 
-set(PROJECT_VERSION "0.6.4")
+set(PROJECT_VERSION "0.7.0")
 set(QT_MIN_VERSION "6.7.0")
 set(KF_MIN_VERSION "6.0")
 find_package(ECM ${KF_MIN_VERSION}  REQUIRED NO_MODULE)
@@ -57,16 +57,8 @@ else()
     set(HAVE_HD 0)
 endif()
 
-find_package(QApt 3.0.0)
-set_package_properties(QApt PROPERTIES
-                       DESCRIPTION "Remove unneeded old entries (qapt backend)"
-                       URL "https://commits.kde.org/libqapt"
-                       TYPE OPTIONAL)
-if(QApt_FOUND)
-    set(HAVE_QAPT 1)
-else()
-    set(HAVE_QAPT 0)
-endif()
+# Debian's QApt links Qt 5 and cannot share a process with Plasma 6.
+set(HAVE_QAPT 0)
 
 find_package(PackageKitQt6)
 set_package_properties(PackageKitQt6 PROPERTIES
@@ -87,3 +79,11 @@ add_subdirectory(src)
 
 find_package(KF6I18n CONFIG REQUIRED)
 ki18n_install(po)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(settings_test tests/settings.cpp src/common.cpp src/entry.cpp)
+    target_include_directories(settings_test PRIVATE src)
+    target_link_libraries(settings_test PRIVATE KF6::CoreAddons)
+    add_test(NAME settings COMMAND settings_test)
+endif()

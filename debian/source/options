@@ -1,0 +1,4 @@
+tar-ignore=build-deb
+tar-ignore=.agents
+tar-ignore=.aws
+tar-ignore=.codex

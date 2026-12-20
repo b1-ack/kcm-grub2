@@ -1263,3 +1263,64 @@ msgstr "Удалить также соответствующие старые п
 #~ msgctxt "@label:textbox"
 #~ msgid "GRUB Memtest Script:"
 #~ msgstr "Сценарий memtest для GRUB:"
+
+msgid "Menu style"
+msgstr "Режим меню"
+
+msgctxt "@option:check"
+msgid "Automatically boot the default entry"
+msgstr "Автоматически загружать запись по умолчанию"
+
+msgid "Show menu"
+msgstr "Показывать меню"
+
+msgid "Hidden"
+msgstr "Скрывать меню"
+
+msgid "Countdown"
+msgstr "Обратный отсчёт"
+
+msgid "Search GRUB variables"
+msgstr "Поиск по переменным GRUB"
+
+msgid "GRUB variables"
+msgstr "Переменные GRUB"
+
+msgid "Default"
+msgstr "По умолчанию"
+
+msgid "Files in %1 can override these settings: %2"
+msgstr "Файлы из %1 могут переопределить эти параметры: %2"
+
+msgid "Reload the GRUB configuration before saving."
+msgstr "Перед сохранением заново загрузите настройки GRUB."
+
+msgid "Select a boot entry first."
+msgstr "Сначала выберите загрузочную запись."
+
+msgid "Select the EFI system partition mounted at /boot/efi."
+msgstr "Выберите системный раздел EFI, подключённый в /boot/efi."
+
+msgid "Cannot read the original GRUB configuration."
+msgstr "Не удалось прочитать исходные настройки GRUB."
+
+msgid "Invalid boot device."
+msgstr "Недопустимое загрузочное устройство."
+
+msgid "GRUB settings changed on disk. Reload before saving."
+msgstr "Настройки GRUB на диске изменились. Загрузите их заново перед сохранением."
+
+msgid "Cannot write the GRUB configuration."
+msgstr "Не удалось записать настройки GRUB."
+
+msgid "Could not restore the previous GRUB settings."
+msgstr "Не удалось восстановить предыдущие настройки GRUB."
+
+msgid "Cannot change memtest permissions."
+msgstr "Не удалось изменить права доступа к memtest."
+
+msgid "Cannot read the generated GRUB menu."
+msgstr "Не удалось прочитать созданное меню GRUB."
+
+msgid "Cannot write the GRUB menu."
+msgstr "Не удалось записать меню GRUB."

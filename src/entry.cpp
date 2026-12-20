@@ -16,6 +16,7 @@
  *******************************************************************************/
 
 //Own
+#include <utility>
 #include "entry.h"
 
 //Project
@@ -40,15 +41,25 @@ QString Entry::prettyTitle() const
 QString Entry::fullTitle() const
 {
     QString fullTitle;
-    for (const Entry::Title &ancestor : qAsConst(m_ancestors)) {
+    for (const Entry::Title &ancestor : std::as_const(m_ancestors)) {
         fullTitle += unquoteWord(ancestor.str) += QLatin1Char('>');
     }
     return fullTitle + unquoteWord(m_title.str);
 }
+QString Entry::fullId() const
+{
+    QString result;
+    for (const auto &parent : m_ancestors) {
+        result += (parent.id.isEmpty() ? unquoteWord(parent.str) : parent.id);
+        result += QLatin1Char('>');
+    }
+    return result + (m_title.id.isEmpty() ? prettyTitle() : m_title.id);
+}
+
 QString Entry::fullNumTitle() const
 {
     QString fullNumTitle;
-    for (const Entry::Title &ancestor : qAsConst(m_ancestors)) {
+    for (const Entry::Title &ancestor : std::as_const(m_ancestors)) {
         fullNumTitle += QString::number(ancestor.num) += QLatin1Char('>');
     }
     return fullNumTitle + QString::number(m_title.num);
@@ -77,6 +88,7 @@ void Entry::setTitle(const Entry::Title &title)
 void Entry::setTitle(const QString &strTitle, int numTitle)
 {
     m_title.str = strTitle;
+    m_title.id.clear();
     m_title.num = numTitle;
 }
 void Entry::setType(Entry::Type type)
@@ -99,6 +111,7 @@ void Entry::setKernel(const QString &kernel)
 void Entry::clear()
 {
     m_title.str.clear();
+    m_title.id.clear();
     m_title.num = -1;
     m_type = Entry::Invalid;
     m_level = -1;

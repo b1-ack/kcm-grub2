@@ -1,0 +1,6 @@
+kcm-grub2 (0.7.0+b1ack) unstable; urgency=medium
+
+  * Package the Qt 6 and KDE Frameworks 6 module for B1ackOS.
+  * Support GRUB 2.14 menu styles, entry identifiers and advanced settings.
+
+ -- B1ackOS <support@b1ack.net>  Sun, 20 Dec 2026 10:00:00 +0000

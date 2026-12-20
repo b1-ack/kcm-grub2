@@ -28,6 +28,7 @@ public:
     struct Title {
         QString str;
         int num;
+        QString id;
     };
     enum Type {
         Invalid,
@@ -39,6 +40,8 @@ public:
 
     Entry::Title title() const;
     QString prettyTitle() const;
+    void setId(const QString &id) { m_title.id = id; }
+    QString fullId() const;
     QString fullTitle() const;
     QString fullNumTitle() const;
     Entry::Type type() const;

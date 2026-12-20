@@ -18,102 +18,64 @@
 //Own
 #include "common.h"
 
-//Qt
-#include <QTextStream>
-
-//KDE
-#include <KProcess>
+#include <utility>
 #include <KShell>
+#include <QRegularExpression>
 
 QString quoteWord(const QString &word)
 {
-    return !word.startsWith(QLatin1Char('`')) || !word.endsWith(QLatin1Char('`')) ? KShell::quoteArg(word) : word;
+    return KShell::quoteArg(word);
 }
+
 QString unquoteWord(const QString &word)
 {
-    if (word.isEmpty()) {
-        return QString();
-    }
+    KShell::Errors error;
+    const auto parts = KShell::splitArgs(word, KShell::NoOptions, &error);
+    return error == KShell::NoError && parts.size() == 1 ? parts.first() : word;
+}
 
-    KProcess echo;
-    echo.setShellCommand(QStringLiteral("echo -n %1").arg(word));
-    echo.setOutputChannelMode(KProcess::OnlyStdoutChannel);
-    if (echo.execute() == 0) {
-        return QString::fromLocal8Bit(echo.readAllStandardOutput().constData());
-    }
+// Match simple assignments only. Leave shell expressions in the source intact.
+static const QRegularExpression assignment(QStringLiteral(
+    R"re(^(\s*(?:export\s+)?(GRUB_\w+|LANGUAGE)=)((?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\;&|()])*)(\s*(?:\s#.*)?)$)re"));
 
-    QChar ch;
-    QString quotedWord = word, unquotedWord;
-    QTextStream stream(&quotedWord, QIODevice::ReadOnly | QIODevice::Text);
-    while (!stream.atEnd()) {
-        stream >> ch;
-        if (ch == QLatin1Char('\'')) {
-            Q_FOREVER {
-                if (stream.atEnd()) {
-                    return QString();
-                }
-                stream >> ch;
-                if (ch == QLatin1Char('\'')) {
-                    return unquotedWord;
-                } else {
-                    unquotedWord.append(ch);
-                }
-            }
-        } else if (ch == QLatin1Char('"')) {
-            Q_FOREVER {
-                if (stream.atEnd()) {
-                    return QString();
-                }
-                stream >> ch;
-                if (ch == QLatin1Char('\\')) {
-                    if (stream.atEnd()) {
-                        return QString();
-                    }
-                    stream >> ch;
-                    switch (ch.toLatin1()) {
-                        case '$':
-                        case '"':
-                        case '\\':
-                            unquotedWord.append(ch);
-                            break;
-                        case '\n':
-                            unquotedWord.append(QLatin1Char(' '));
-                            break;
-                        default:
-                            unquotedWord.append(QLatin1Char('\\')).append(ch);
-                            break;
-                    }
-                } else if (ch == QLatin1Char('"')) {
-                    return unquotedWord;
-                } else {
-                    unquotedWord.append(ch);
-                }
-            }
-        } else {
-            Q_FOREVER {
-                if (ch == QLatin1Char('\\')) {
-                    if (stream.atEnd()) {
-                        return unquotedWord;
-                    }
-                    stream >> ch;
-                    switch (ch.toLatin1()) {
-                        case '\n':
-                            break;
-                        default:
-                            unquotedWord.append(ch);
-                            break;
-                    }
-                } else if (ch.isSpace()) {
-                    return unquotedWord;
-                } else {
-                    unquotedWord.append(ch);
-                }
-                if (stream.atEnd()) {
-                    return unquotedWord;
-                }
-                stream >> ch;
-            }
+Settings readSettings(const QString &source)
+{
+    Settings values;
+    for (const auto &line : source.split(QLatin1Char('\n'))) {
+        const auto match = assignment.match(line);
+        if (match.hasMatch()) {
+            values.insert(match.captured(2), match.captured(3));
         }
     }
-    return QString();
+    return values;
+}
+
+QString updateSettings(const QString &source, const Settings &values)
+{
+    const auto original = readSettings(source);
+    auto lines = source.split(QLatin1Char('\n'));
+    for (auto &line : lines) {
+        const auto match = assignment.match(line);
+        if (!match.hasMatch()) {
+            continue;
+        }
+        const auto key = match.captured(2);
+        if (!values.contains(key)) {
+            line = QStringLiteral("# ") + line;
+        } else if (original.value(key) != values.value(key)) {
+            line = match.captured(1) + values.value(key) + match.captured(4);
+        }
+    }
+    QString result = lines.join(QLatin1Char('\n'));
+    auto keys = values.keys();
+    keys.sort();
+    for (const auto &key : std::as_const(keys)) {
+        if (!original.contains(key)) {
+            if (!result.isEmpty() && !result.endsWith(QLatin1Char('\n'))) {
+                result += QLatin1Char('\n');
+            }
+            result += key + QLatin1Char('=') + values.value(key) + QLatin1Char('\n');
+        }
+    }
+    return result;
 }

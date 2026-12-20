@@ -43,9 +43,6 @@ public:
 private Q_SLOTS:
     void slotRemoveOldEntries();
     void slotGrubSavedefaultChanged();
-    void slotGrubHiddenTimeoutToggled(bool checked);
-    void slotGrubHiddenTimeoutChanged();
-    void slotGrubHiddenTimeoutQuietChanged();
     void slotGrubTimeoutToggled(bool checked);
     void slotGrubTimeoutChanged();
     void slotGrubLanguageChanged();
@@ -100,9 +97,8 @@ private:
     Ui::KCMGRUB2 *ui;
 
     enum {
+        grubDefaultDirty,
         grubSavedefaultDirty,
-        grubHiddenTimeoutDirty,
-        grubHiddenTimeoutQuietDirty,
         grubTimeoutDirty,
         grubLocaleDirty,
         grubDisableRecoveryDirty,
@@ -127,11 +123,14 @@ private:
     };
     QBitArray m_dirtyBits;
 
+    void setupAdvanced();
+    QHash<QString, QWidget *> m_advanced;
+    QString m_source;
     QList<Entry> m_entries;
     QHash<QString, QString> m_settings;
     QHash<QString, QString> m_env;
-    bool m_memtest;
-    bool m_memtestOn;
+    bool m_memtest = false;
+    bool m_memtestOn = false;
     QHash<QString, QString> m_devices;
     QStringList m_resolutions;
     bool m_resolutionsEmpty;

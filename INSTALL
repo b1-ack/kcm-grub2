@@ -1,38 +1,31 @@
-/==========================\
-| Build & Run Instructions |
-\==========================/
+Build and run on Debian sid and B1ackOS
+======================================
 
-Enter the directory where you extracted the source code and run:
+Install the dependencies listed in debian/control and build from the
+project root. The package is written to the parent directory.
 
-$ mkdir build
-$ cd build
-$ cmake .. -DCMAKE_INSTALL_PREFIX=`kde4-config --prefix`
-$ make
-$ sudo make install
+    sudo apt build-dep .
+    dpkg-buildpackage -us -uc -b
 
-You may then find the GRUB2 KCModule under "Startup and Shutdown" in
-System Settings. You may also launch it running:
+Install the resulting kcm-grub2 package for your architecture with apt.
+Launch the module from System Settings or run
 
-$ kcmshell4 kcm_grub2
+    kcmshell6 kcm_grub2
 
-In order to appear in System Settings the first time you install the
-GRUB2 KCModule, you may have to run:
+The package uses the GRUB programs from grub2-common. The grub2
+metapackage is not required. The package does not install a bootloader
+or regenerate the boot menu during installation.
 
-$ kbuildsycoca4
+For a development build with Qt >= 6.7 and KDE Frameworks >= 6.0
 
-Note: '$' indicates a shell prompt.
+    cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build build --parallel
+    ctest --test-dir build --output-on-failure
 
-/=============================\
-| Dependencies & Requirements |
-\=============================/
-
-Requires KDE >= 4.4, Qt >= 4.6, GRUB2.
-Suggests ImageMagick for GRUB splash image management.
-Suggests hwinfo for valid GRUB resolution detection.
-Suggests LibQApt or QPackageKit for removing old entries.
-
-Minimum KDE requirement is kdebase-runtime.
-Install kdebase-workspace instead for System Settings integration.
+PackageKitQt6 supports removal of old kernel packages. libhd provides
+framebuffer modes when available. The Debian package uses Qt image
+plugins for PNG and JPEG conversion. A standalone build can optionally
+use Magick++ for more image formats.
 
 /======================\
 | GRUB Path Resolution |

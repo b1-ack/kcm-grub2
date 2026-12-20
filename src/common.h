@@ -20,6 +20,12 @@
 
 //Qt
 #include <QFlags>
+#include <QHash>
+#include <QString>
+
+using Settings = QHash<QString, QString>;
+Settings readSettings(const QString &source);
+QString updateSettings(const QString &source, const Settings &values);
 
 enum LoadOperation {
     NoOperation = 0x0,

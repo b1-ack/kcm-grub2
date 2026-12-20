@@ -1,0 +1,28 @@
+Source: kcm-grub2
+Section: kde
+Priority: optional
+Maintainer: B1ackOS <support@b1ack.net>
+Build-Depends: debhelper-compat (= 13),
+               cmake (>= 3.16),
+               extra-cmake-modules (>= 6.0),
+               gettext,
+               libhd-dev,
+               libkf6auth-dev,
+               libkf6coreaddons-dev,
+               libkf6i18n-dev,
+               libkf6kcmutils-dev,
+               libkf6kio-dev,
+               libkf6solid-dev,
+               libkf6widgetsaddons-dev,
+               libpackagekitqt6-dev,
+               qt6-base-dev (>= 6.7)
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+
+Package: kcm-grub2
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}, grub2-common, systemsettings (>= 4:6.0)
+Recommends: os-prober, packagekit
+Description: GRUB 2 configuration module for KDE Plasma 6
+ Configure boot entries, menu appearance, timeouts and advanced GRUB
+ variables from System Settings. Privileged operations use KDE KAuth.
